@@ -1,11 +1,13 @@
-//! Space: just stars. The whole sky (gradient, Milky Way band with dust lanes,
-//! ~4000 stars with real-looking brightness and colour spread) is painted once
-//! into a Cache. Per frame: one image blit, ~40 twinkle sprites, and now and
-//! then one meteor line.
+//! Space: the cheapest background. Everything static (gradient, Milky Way with
+//! dust lanes, ~7000 stars, zodiac asterisms, far galaxies, the black hole) is
+//! painted once into a Cache. Per frame: one image blit, ~40 twinkle sprites,
+//! a few satellites (with a rare laser link), one hot spot orbiting the black
+//! hole, and now and then one meteor line.
 
 use crate::api::util::{bake_radial, blit_baked, fill_circle, hexa, line, Cache, Cv, Rng};
 use crate::api::{Config, Env, Part, Parts, World};
 use femtovg::{Color, ImageId, Paint, Path};
+use std::f32::consts::PI;
 
 /// star colour by rough spectral class: blue-white .. orange
 fn star_col(r: &mut Rng, a: f32) -> Color {
@@ -37,6 +39,155 @@ fn soft(c: &mut Cv, x: f32, y: f32, r: f32, col: Color) {
     let mut p = Path::new();
     p.circle(x, y, r);
     c.fill_path(&p, &Paint::radial_gradient(x, y, 0.0, r, col, e));
+}
+
+
+/// zodiac asterisms: points in shape units (y down), edges by index
+const ASTERISMS: &[(&str, (f32, f32), f32, &[(f32, f32)], &[(usize, usize)])] = &[
+    // Leo: sickle + body
+    ("leo", (0.07, 0.30), 0.30,
+     &[(0.0, 0.0), (0.02, -0.12), (0.05, -0.22), (0.02, -0.32), (-0.06, -0.38), (-0.12, -0.33), (0.35, -0.25), (0.55, -0.15), (0.35, -0.08)],
+     &[(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (2, 6), (6, 7), (7, 8), (8, 0), (6, 8)]),
+    // Taurus: Hyades V + horns
+    ("taurus", (0.40, 0.24), 0.30,
+     &[(0.0, 0.0), (0.06, 0.04), (0.10, 0.0), (0.08, -0.06), (-0.20, -0.14), (-0.14, -0.26), (0.13, -0.05)],
+     &[(0, 1), (1, 2), (2, 3), (0, 4), (3, 5), (2, 6)]),
+    // Sagittarius: the teapot, sitting on the Milky Way
+    ("sagittarius", (0.46, 0.66), 0.32,
+     &[(0.0, 0.0), (0.10, -0.05), (0.20, -0.02), (0.22, 0.08), (0.12, 0.10), (0.02, 0.10), (0.06, -0.13), (-0.07, 0.07)],
+     &[(0, 6), (6, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0), (1, 4), (5, 7), (0, 7)]),
+    // Scorpius: head arc, Antares, tail hook
+    ("scorpius", (0.74, 0.50), 0.32,
+     &[(-0.02, -0.14), (0.0, -0.04), (0.0, 0.08), (0.08, 0.03), (0.14, 0.06), (0.20, 0.10), (0.26, 0.20), (0.27, 0.32), (0.27, 0.42), (0.24, 0.50), (0.18, 0.55), (0.12, 0.55), (0.10, 0.50), (0.13, 0.46)],
+     &[(0, 1), (1, 2), (1, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13)]),
+];
+
+fn paint_asterisms(c: &mut Cv, w: f32, h: f32, s: f32) {
+    for (_, (ax, ay), k, pts, edges) in ASTERISMS {
+        let at = |i: usize| (ax * w + pts[i].0 * k * h, ay * h + pts[i].1 * k * h);
+        let gap = 7.0 * s;
+        for &(a, b) in edges.iter() {
+            let ((x0, y0), (x1, y1)) = (at(a), at(b));
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let l = (dx * dx + dy * dy).sqrt().max(1.0);
+            let (ux, uy) = (dx / l * gap, dy / l * gap);
+            line(c, x0 + ux, y0 + uy, x1 - ux, y1 - uy, 1.0 * s.max(0.7), hexa("#a9bcff", 0.22));
+        }
+        for i in 0..pts.len() {
+            let (x, y) = at(i);
+            soft(c, x, y, 7.0 * s, hexa("#dfe6ff", 0.22));
+            fill_circle(c, x, y, 1.6 * s.max(0.6), hexa("#f6f8ff", 0.95));
+        }
+    }
+    // Pleiades: tight little cluster near Taurus
+    let (px, py) = (0.40 * w + 0.20 * 0.30 * h, 0.24 * h - 0.17 * 0.30 * h);
+    let mut r = Rng::new(7);
+    soft(c, px, py, 0.03 * h, hexa("#9fb8ff", 0.07));
+    for _ in 0..7 {
+        let (x, y) = (px + r.range(-0.012, 0.012) * h, py + r.range(-0.008, 0.008) * h);
+        soft(c, x, y, 5.0 * s, hexa("#b9ccff", 0.3));
+        fill_circle(c, x, y, 1.2 * s.max(0.6), hexa("#eef3ff", 0.9));
+    }
+}
+
+/// far galaxies: one face-on spiral, one edge-on, many tiny smudges
+fn paint_galaxies(c: &mut Cv, w: f32, h: f32, r: &mut Rng) {
+    // spiral
+    let (gx, gy, gr) = (0.63 * w, 0.17 * h, 0.07 * h);
+    c.save();
+    c.translate(gx, gy);
+    c.rotate(0.5);
+    c.scale(1.0, 0.5);
+    soft(c, 0.0, 0.0, gr * 1.3, hexa("#b6a8ff", 0.10));
+    soft(c, 0.0, 0.0, gr * 0.7, hexa("#d8ccff", 0.10));
+    for i in 0..1100 {
+        let t = r.next();
+        let arm = (i % 2) as f32 * PI;
+        let ang = arm + t * 4.2 + r.range(-0.25, 0.25);
+        let rad = gr * (0.1 + 0.9 * t) + r.range(-0.03, 0.03) * gr;
+        let col = if r.next() < 0.6 { "#bcd0ff" } else { "#ffc6e6" };
+        soft(c, rad * ang.cos(), rad * ang.sin(), gr * r.range(0.1, 0.24), hexa(col, 0.035 * (1.0 - 0.6 * t)));
+    }
+    soft(c, 0.0, 0.0, gr * 0.3, hexa("#fff0dc", 0.45));
+    soft(c, 0.0, 0.0, gr * 0.08, hexa("#fffaf0", 0.8));
+    c.restore();
+    // edge-on
+    let (ex, ey, er) = (0.88 * w, 0.80 * h, 0.05 * h);
+    c.save();
+    c.translate(ex, ey);
+    c.rotate(-0.35);
+    c.scale(1.0, 0.13);
+    soft(c, 0.0, 0.0, er, hexa("#d6ccff", 0.22));
+    soft(c, 0.0, 0.0, er * 0.35, hexa("#fff0e0", 0.5));
+    c.restore();
+    line(c, ex - er * 0.8 * 0.94, ey + er * 0.8 * 0.34, ex + er * 0.8 * 0.94, ey - er * 0.8 * 0.34, 0.006 * h, hexa("#05060f", 0.35));
+    // tiny distant smudges, kept off the Milky Way band
+    let mut n = 0;
+    while n < 40 {
+        let (u, v) = (r.next(), r.next());
+        if (v - band_y(u)).abs() < 0.18 {
+            continue;
+        }
+        n += 1;
+        let size = r.range(0.004, 0.011) * h;
+        c.save();
+        c.translate(u * w, v * h);
+        c.rotate(r.range(0.0, PI));
+        c.scale(1.0, r.range(0.3, 0.8));
+        let col = if r.next() < 0.5 { "#c9c2ff" } else { "#ffd9ec" };
+        soft(c, 0.0, 0.0, size, hexa(col, r.range(0.12, 0.25)));
+        c.restore();
+    }
+}
+
+const BH: (f32, f32, f32, f32) = (0.20, 0.56, 0.032, -0.2); // x, y fracs, shadow radius / h, disk tilt
+
+fn paint_black_hole(c: &mut Cv, w: f32, h: f32) {
+    let (cx, cy, rr) = (BH.0 * w, BH.1 * h, BH.2 * h);
+    soft(c, cx, cy, rr * 6.0, hexa("#a77bff", 0.10));
+    let disk = |c: &mut Cv| {
+        let mut p = Path::new();
+        p.circle(0.0, 0.0, rr * 3.4);
+        let stops = [
+            (0.0, hexa("#fff3fb", 1.0)),
+            (0.12, hexa("#ffb3e2", 0.9)),
+            (0.45, hexa("#b98aff", 0.45)),
+            (1.0, hexa("#7a6bff", 0.0)),
+        ];
+        c.fill_path(&p, &Paint::radial_gradient_stops(0.0, 0.0, rr * 1.15, rr * 3.4, stops));
+    };
+    // whole disk (back half shows above the shadow)
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(BH.3);
+    c.scale(1.0, 0.2);
+    disk(c);
+    c.restore();
+    // halo, then the far side of the disk lensed into arcs over and under the shadow
+    let mut p = Path::new();
+    p.circle(cx, cy, rr * 2.2);
+    c.fill_path(&p, &Paint::radial_gradient_stops(cx, cy, rr * 1.0, rr * 2.2,
+        [(0.0, hexa("#ffe0f4", 0.9)), (0.12, hexa("#f0a8e8", 0.55)), (0.4, hexa("#a982ff", 0.18)), (1.0, hexa("#8f7bff", 0.0))]));
+    for (a0, a1, alpha) in [(PI, 2.0 * PI, 1.0f32), (0.0, PI, 0.45)] {
+        let mut p = Path::new();
+        p.arc(cx, cy, rr * 1.28, a0 + 0.12, a1 - 0.12, femtovg::Solidity::Hole);
+        let g = Paint::radial_gradient_stops(cx, cy, rr * 1.05, rr * 1.55,
+            [(0.0, hexa("#fff4fb", alpha)), (0.4, hexa("#ffb8e6", 0.7 * alpha)), (1.0, hexa("#b98aff", 0.0))]);
+        c.stroke_path(&p, &g.with_line_width(rr * 0.5).with_line_cap(femtovg::LineCap::Round));
+    }
+    // shadow
+    fill_circle(c, cx, cy, rr, hexa("#000000", 1.0));
+    let mut p = Path::new();
+    p.circle(cx, cy, rr * 1.06);
+    c.stroke_path(&p, &Paint::color(hexa("#fff0fa", 0.75)).with_line_width(rr * 0.07));
+    // front half of the disk crosses in front of the shadow
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(BH.3);
+    c.scissor(-rr * 4.0, 0.0, rr * 8.0, rr * 2.0);
+    c.scale(1.0, 0.2);
+    disk(c);
+    c.restore();
 }
 
 struct Sky {
@@ -92,6 +243,9 @@ impl Part for Sky {
                 }
                 fill_circle(c, x, y, rad, col);
             }
+            paint_galaxies(c, w, h, &mut r);
+            paint_asterisms(c, w, h, s);
+            paint_black_hole(c, w, h);
         });
     }
 }
@@ -111,6 +265,107 @@ impl Part for Twinkle {
             let k = 0.5 + 0.5 * (env.t * st.3 + st.4).sin() * (env.t * st.3 * 0.37 + st.4 * 2.0).cos();
             let r = st.2 * env.s * (0.85 + 0.3 * k);
             blit_baked(c, img, st.0 * env.w, st.1 * env.h, r, r, 0.45 + 0.55 * k);
+        }
+    }
+}
+
+
+/// One hot spot riding the accretion disk (hidden behind the shadow).
+struct HoleSpot {
+    img: Option<ImageId>,
+    a: f32,
+}
+impl Part for HoleSpot {
+    fn step(&mut self, _env: &mut Env, dt: f32) {
+        self.a = (self.a + dt * 0.35) % (2.0 * PI);
+    }
+    fn draw(&mut self, c: &mut Cv, env: &Env) {
+        let img = *self.img.get_or_insert_with(|| {
+            bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.3, hexa("#ffc4ec", 0.6)), (1.0, hexa("#ff9fd8", 0.0))])
+        });
+        let rr = BH.2 * env.h;
+        let (lx, ly) = (2.2 * rr * self.a.cos(), 0.2 * 2.2 * rr * self.a.sin());
+        let (sn, cs) = BH.3.sin_cos();
+        let (x, y) = (BH.0 * env.w + lx * cs - ly * sn, BH.1 * env.h + lx * sn + ly * cs);
+        let front = self.a.sin() > 0.0;
+        if !front && lx.abs() < rr * 1.1 {
+            return;
+        }
+        let k = 0.55 + 0.45 * (-self.a.cos()); // brighter on the approaching side
+        blit_baked(c, img, x, y, rr * 0.45, rr * 0.2, k);
+    }
+}
+
+/// A few satellites drifting across; now and then two nearby ones flash a laser link.
+struct Sats {
+    img: Option<ImageId>,
+    rng: Rng,
+    s: Vec<[f32; 5]>, // x, y fracs, vx, vy (frac/s), phase
+    link: Option<(usize, usize, f32)>,
+    wait: f32,
+}
+impl Sats {
+    fn spawn(r: &mut Rng, any_x: bool) -> [f32; 5] {
+        let ang = r.range(-0.5, 0.5) + if r.chance(0.5) { 0.0 } else { PI };
+        let sp = r.range(1.0 / 140.0, 1.0 / 70.0);
+        let x = if any_x { r.next() } else if ang.cos() > 0.0 { -0.02 } else { 1.02 };
+        [x, r.range(0.04, 0.9), ang.cos() * sp, ang.sin() * sp * 0.6, r.range(0.0, 6.3)]
+    }
+}
+impl Part for Sats {
+    fn step(&mut self, _env: &mut Env, dt: f32) {
+        for i in 0..self.s.len() {
+            let st = &mut self.s[i];
+            st[0] += st[2] * dt;
+            st[1] += st[3] * dt;
+            if st[0] < -0.03 || st[0] > 1.03 || st[1] < -0.03 || st[1] > 1.03 {
+                self.s[i] = Sats::spawn(&mut self.rng, false);
+                if matches!(self.link, Some((a, b, _)) if a == i || b == i) {
+                    self.link = None;
+                }
+            }
+        }
+        if let Some(l) = &mut self.link {
+            l.2 += dt;
+            if l.2 > 2.2 {
+                self.link = None;
+            }
+        } else {
+            self.wait -= dt;
+            if self.wait <= 0.0 {
+                self.wait = self.rng.range(6.0, 16.0);
+                let n = self.s.len();
+                'f: for a in 0..n {
+                    for b in a + 1..n {
+                        let (dx, dy) = (self.s[a][0] - self.s[b][0], self.s[a][1] - self.s[b][1]);
+                        if dx * dx + dy * dy < 0.4 * 0.4 {
+                            self.link = Some((a, b, 0.0));
+                            break 'f;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn draw(&mut self, c: &mut Cv, env: &Env) {
+        let img = *self.img.get_or_insert_with(|| {
+            bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.25, hexa("#e6ecff", 0.5)), (1.0, hexa("#cfd8ff", 0.0))])
+        });
+        if let Some((a, b, t)) = self.link {
+            let fade = (t / 0.3).min(1.0) * ((2.2 - t) / 0.6).min(1.0);
+            let (x0, y0) = (self.s[a][0] * env.w, self.s[a][1] * env.h);
+            let (x1, y1) = (self.s[b][0] * env.w, self.s[b][1] * env.h);
+            line(c, x0, y0, x1, y1, 1.2 * env.s, hexa("#ff8fd0", 0.45 * fade));
+            let k = (t * 0.8).fract();
+            let r = 5.0 * env.s;
+            blit_baked(c, img, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, r, r, fade);
+        }
+        for st in &self.s {
+            // slow glint as the panels catch the sun
+            let g = (env.t * 0.25 + st[4]).sin();
+            let a = 0.55 + 0.45 * g.max(0.0).powi(8);
+            let r = (3.0 + 4.0 * g.max(0.0).powi(8)) * env.s;
+            blit_baked(c, img, st[0] * env.w, st[1] * env.h, r, r, a);
         }
     }
 }
@@ -165,6 +420,12 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
     let parts: Parts = vec![
         ("sky", Box::new(Sky { cache: Cache::default() })),
         ("twinkle", Box::new(Twinkle { img: None, stars })),
+        ("hole", Box::new(HoleSpot { img: None, a: 1.0 })),
+        ("sats", Box::new({
+            let mut rng = Rng::new(31);
+            let s = (0..5).map(|_| Sats::spawn(&mut rng, true)).collect();
+            Sats { img: None, rng, s, link: None, wait: 4.0 }
+        })),
         ("meteor", Box::new(Meteor { rng: Rng::new(9), wait: 15.0, t: 0.0, dur: 0.8, from: (0.5, 0.2), dir: (-0.7, 0.7) })),
     ];
     World::new(cfg, w, h, parts)
