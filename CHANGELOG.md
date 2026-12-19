@@ -20,6 +20,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 - Turning off or unplugging the last monitor no longer ends DynB; the wallpaper comes back with the monitor.
 - Release tarball: all backgrounds are listed, not only two.
 - Store: a failed install or update shows the reason.
+- Store: the page fits small and tiled windows; backgrounds no longer run off the right edge.
 - Rare crash after hours of running: the random generator could return exactly 1.0 and pick an item one past the end of a list.
 
 ### Changed

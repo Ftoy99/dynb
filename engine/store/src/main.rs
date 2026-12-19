@@ -375,7 +375,7 @@ impl Store {
         ctl_job(vec![verb.into(), p.id.clone()], self.pkg_job.clone(), ctx.clone());
     }
 
-    fn card(&mut self, ui: &mut egui::Ui, p: &Preset) {
+    fn card(&mut self, ui: &mut egui::Ui, p: &Preset, width: f32) {
         let is_inst = self.installed.contains(&p.id);
         let is_cur = self.current == p.id;
         let is_inst = is_inst || p.local;
@@ -387,9 +387,8 @@ impl Store {
             .inner_margin(10.0)
             .stroke(egui::Stroke::new(1.0, if is_cur { PINK } else { CARD_HI }))
             .show(ui, |ui| {
-                ui.set_width(320.0);
-                ui.set_max_width(320.0);
-                let size = Vec2::new(320.0, 180.0);
+                ui.set_width(width);
+                let size = Vec2::new(width, width * 9.0 / 16.0);
                 match self.textures.get(&p.id) {
                     Some(t) => {
                         ui.add(egui::Image::new(t).fit_to_exact_size(size).corner_radius(6.0));
@@ -407,7 +406,7 @@ impl Store {
                     }
                 }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(&p.name).size(17.0).strong().color(TEXT));
                     if is_default {
                         tag(ui, "Default", CYAN);
@@ -423,7 +422,7 @@ impl Store {
                 });
                 let by = if p.author.is_empty() { String::new() } else { format!(" · {}", p.author) };
                 let newer = too_new(&p.min_dynb, env!("CARGO_PKG_VERSION"));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("v{}{by}", p.version)).size(11.0).color(DIM));
                     if !p.min_dynb.is_empty() {
                         ui.label(RichText::new(format!("needs DynB {}+", p.min_dynb)).size(11.0).color(if newer { PINK } else { DIM }));
@@ -491,7 +490,7 @@ impl Store {
                 ui.label(RichText::new(format!("last check: {shown}")).size(12.0).color(DIM));
             });
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Usage").strong().color(CYAN));
                 let job = self.bench_job.lock().unwrap().clone();
                 match job {
@@ -527,13 +526,23 @@ impl Store {
                 .default_open(false)
                 .open(if open { Some(true) } else { None })
                 .show(ui, |ui| {
-                    ui.columns(2, |cols| {
+                    let n = if ui.available_width() < 700.0 { 1 } else { 2 };
+                    ui.columns(n, |cols| {
                         table(&mut cols[0], "Live (every 3 s)", &self.usage, "no data yet");
-                        table(&mut cols[1], "Last benchmark", &self.bench, "no benchmark yet");
+                        table(&mut cols[n - 1], "Last benchmark", &self.bench, "no benchmark yet");
                     });
                 });
         });
     }
+}
+
+const GAP: f32 = 12.0;
+
+/// Cards per row and the width inside each card (320 at most) for this much room.
+fn card_grid(room: f32) -> (usize, f32) {
+    const EDGE: f32 = 22.0; // card margin + border, both sides
+    let cols = ((room + GAP) / (240.0 + EDGE + GAP)).floor().max(1.0);
+    (cols as usize, ((room + GAP) / cols - GAP - EDGE).floor().min(320.0))
 }
 
 fn tag(ui: &mut egui::Ui, text: &str, c: Color32) {
@@ -555,7 +564,9 @@ fn table(ui: &mut egui::Ui, title: &str, rows: &Rows, empty: &str) {
         ui.label(RichText::new(empty).size(12.0).color(DIM));
         return;
     }
-    egui::Grid::new(title).num_columns(3).spacing([14.0, 2.0]).striped(true).show(ui, |ui| {
+    // long values wrap: room left beside the name and the share column
+    let value = (ui.available_width() - 190.0).max(80.0);
+    egui::Grid::new(title).num_columns(3).max_col_width(value).spacing([14.0, 2.0]).striped(true).show(ui, |ui| {
         for (a, b, c) in rows {
             ui.label(RichText::new(a).size(12.0).monospace());
             ui.label(RichText::new(b).size(12.0).monospace().color(CYAN));
@@ -634,33 +645,38 @@ impl eframe::App for Store {
 
         egui::Frame::new().fill(BG).inner_margin(16.0).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("DynB").size(26.0).strong().color(PINK));
-                ui.label(RichText::new("background store").size(26.0).color(CYAN));
-                ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).size(13.0).color(DIM));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("DynB").size(26.0).strong().color(PINK));
+                    ui.label(RichText::new("background store").size(26.0).color(CYAN));
+                    ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).size(13.0).color(DIM));
                     let s = if source.is_empty() { "loading catalogue…".to_string() } else { format!("catalogue: {source}") };
                     ui.label(RichText::new(s).size(12.0).color(DIM));
                 });
-            });
-            ui.label(
-                RichText::new(
-                    "Install downloads that one background and rebuilds DynB, after updating DynB first if the background needs a newer version. Updates never add backgrounds on their own.",
-                )
-                .size(12.0)
-                .color(DIM),
-            );
-            ui.add_space(8.0);
-            self.settings_strip(ui);
-            ui.add_space(10.0);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
-                    for p in &presets {
-                        // vertical so the card stacks image / title / text / buttons
-                        ui.vertical(|ui| self.card(ui, p));
-                    }
-                });
+                ui.label(
+                    RichText::new(
+                        "Install downloads that one background and rebuilds DynB, after updating DynB first if the background needs a newer version. Updates never add backgrounds on their own.",
+                    )
+                    .size(12.0)
+                    .color(DIM),
+                );
+                ui.add_space(8.0);
+                self.settings_strip(ui);
+                ui.add_space(10.0);
+                let (cols, width) = card_grid(ui.available_width());
+                for row in presets.chunks(cols) {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        for p in row {
+                            // vertical so the card stacks image / title / text / buttons
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                self.card(ui, p, width)
+                            });
+                        }
+                    });
+                    ui.add_space(GAP);
+                }
                 if !self.note.is_empty() {
                     ui.add_space(8.0);
                     ui.label(RichText::new(&self.note).size(12.0).color(CYAN));
@@ -685,6 +701,14 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::preview_file;
+
+    #[test]
+    fn cards_fit_the_window() {
+        for room in 300..4000 {
+            let (n, w) = super::card_grid(room as f32);
+            assert!(n as f32 * (w + 22.0 + super::GAP) - super::GAP <= room as f32 && w >= 240.0, "{room}: {n} x {w}");
+        }
+    }
 
     #[test]
     fn versions_compare_as_numbers() {
