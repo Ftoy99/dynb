@@ -1,12 +1,40 @@
-//! Space: the cheapest background. Everything static (gradient, Milky Way with
+//! Space: the cheapest background. The star sky turns slowly around Polaris
+//! (one oversized baked image, rotated per frame) above a fixed horizon. Everything static (gradient, Milky Way with
 //! dust lanes, ~7000 stars, zodiac asterisms, far galaxies, the black hole) is
 //! painted once into a Cache. Per frame: one image blit, ~40 twinkle sprites,
 //! a few satellites (with a rare laser link), one hot spot orbiting the black
 //! hole, and now and then one meteor line.
 
 use crate::api::util::{bake_radial, blit_baked, fill_circle, hexa, line, Cache, Cv, Rng};
+
+/// Sky turns once per this many seconds around the pole (Polaris), which stays put.
+const TURN: f32 = 40.0 * 60.0;
+/// pole as screen fractions
+const POLE: (f32, f32) = (0.5, 0.34);
+/// sky rotation for this frame: pivot px, angle
+fn sky_rot(env: &Env) -> (f32, f32, f32) {
+    let a = (env.t % TURN) / TURN * 2.0 * PI;
+    (POLE.0 * env.w, POLE.1 * env.h, a)
+}
+/// radius the rotating sky must cover: pole to the far corners above the horizon
+fn sky_radius(w: f32, h: f32) -> f32 {
+    let (px, py) = (POLE.0 * w, POLE.1 * h);
+    let yb = 0.95 * h;
+    [(0.0, 0.0), (w, 0.0), (0.0, yb), (w, yb)]
+        .iter()
+        .map(|(x, y)| ((x - px) * (x - px) + (y - py) * (y - py)).sqrt())
+        .fold(0.0, f32::max)
+        .ceil()
+}
+fn in_sky(c: &mut Cv, env: &Env) {
+    let (px, py, a) = sky_rot(env);
+    c.save();
+    c.translate(px, py);
+    c.rotate(a);
+    c.translate(-px, -py);
+}
 use crate::api::{Config, Env, Part, Parts, World};
-use femtovg::{Color, ImageId, Paint, Path};
+use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
 use std::f32::consts::PI;
 
 /// star colour by rough spectral class: blue-white .. orange
@@ -191,44 +219,74 @@ fn paint_black_hole(c: &mut Cv, w: f32, h: f32) {
 }
 
 struct Sky {
-    cache: Cache,
+    img: Option<ImageId>,
+    key: (u32, u32),
 }
 impl Part for Sky {
     fn resize(&mut self, _env: &Env) {
-        self.cache.invalidate();
+        self.key = (0, 0);
     }
     fn step(&mut self, _env: &mut Env, _dt: f32) {}
     fn draw(&mut self, c: &mut Cv, env: &Env) {
         let (w, h, s) = (env.w, env.h, env.s);
-        self.cache.draw(c, |c| {
-            // deep sky, a touch of airglow toward the bottom
-            let mut p = Path::new();
-            p.rect(0.0, 0.0, w, h);
-            c.fill_path(&p, &Paint::linear_gradient(0.0, 0.0, 0.0, h, hexa("#03040b", 1.0), hexa("#0b0f24", 1.0)));
-            let mut r = Rng::new(1977);
-            // Milky Way as resolved stars only: a denser band of tiny points
-            for _ in 0..14000 {
-                let u = r.next();
-                let off = (r.next() + r.next() + r.next() - 1.5) * 0.08;
-                let (x, y) = (u * w, (band_y(u) + off) * h);
-                fill_circle(c, x, y, 0.5 * s.max(0.6), hexa("#e8e6ff", 0.08 + 0.35 * r.next() * r.next()));
+        // fixed deep-sky gradient, a touch of airglow toward the bottom
+        let mut p = Path::new();
+        p.rect(0.0, 0.0, w, h);
+        c.fill_path(&p, &Paint::linear_gradient(0.0, 0.0, 0.0, h, hexa("#03040b", 1.0), hexa("#0b0f24", 1.0)));
+        let rad_sky = sky_radius(w, h);
+        let d = (2.0 * rad_sky) as u32;
+        let (px, py) = (POLE.0 * w, POLE.1 * h);
+        if self.img.is_none() || self.key != (c.width(), c.height()) {
+            if let Some(id) = self.img.take() {
+                c.delete_image(id);
             }
-            // field stars: many faint, few bright (rough power law)
-            for _ in 0..7000 {
-                let (x, y) = (r.next() * w, r.next() * h);
-                let m = r.next().powf(7.0); // 0 = faint .. 1 = bright
-                let rad = (0.45 + 1.4 * m) * s.max(0.6);
-                let a = 0.18 + 0.82 * m.powf(0.5);
-                let col = star_col(&mut r, a);
-                if m > 0.35 {
-                    soft(c, x, y, rad * 4.0, Color { a: a * 0.18, ..col });
+            let id = c
+                .create_image_empty(d as usize, d as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
+                .expect("sky image");
+            c.set_render_target(RenderTarget::Image(id));
+            c.clear_rect(0, 0, d, d, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+            c.save();
+            c.translate(rad_sky - px, rad_sky - py);
+            let nfield = (7000.0 * 4.0 * rad_sky * rad_sky / (w * h)) as usize;
+                let mut r = Rng::new(1977);
+                // Milky Way as resolved stars only: a denser band of tiny points
+                for _ in 0..17000 {
+                    let u = r.range(-0.1, 1.1);
+                    let off = (r.next() + r.next() + r.next() - 1.5) * 0.08;
+                    let (x, y) = (u * w, (band_y(u) + off) * h);
+                    fill_circle(c, x, y, 0.5 * s.max(0.6), hexa("#e8e6ff", 0.08 + 0.35 * r.next() * r.next()));
                 }
-                fill_circle(c, x, y, rad, col);
-            }
-            paint_galaxies(c, w, h, &mut r);
-            paint_asterisms(c, w, h, s);
-            paint_black_hole(c, w, h);
-        });
+                // field stars: many faint, few bright (rough power law)
+                for _ in 0..nfield {
+                    let (x, y) = (px - rad_sky + r.next() * 2.0 * rad_sky, py - rad_sky + r.next() * 2.0 * rad_sky);
+                    let m = r.next().powf(7.0); // 0 = faint .. 1 = bright
+                    let rad_s = (0.45 + 1.4 * m) * s.max(0.6);
+                    let a = 0.18 + 0.82 * m.powf(0.5);
+                    let col = star_col(&mut r, a);
+                    if m > 0.35 {
+                        soft(c, x, y, rad_s * 4.0, Color { a: a * 0.18, ..col });
+                    }
+                    fill_circle(c, x, y, rad_s, col);
+                }
+                paint_galaxies(c, w, h, &mut r);
+                paint_asterisms(c, w, h, s);
+                paint_black_hole(c, w, h);
+            // Polaris: the one star that never moves
+            soft(c, px, py, 14.0 * s, hexa("#dfe6ff", 0.25));
+            fill_circle(c, px, py, 2.4 * s, hexa("#ffffff", 1.0));
+            c.restore();
+            c.set_render_target(RenderTarget::Screen);
+            self.img = Some(id);
+            self.key = (c.width(), c.height());
+        }
+        let (_, _, a) = sky_rot(env);
+        c.save();
+        c.translate(px, py);
+        c.rotate(a);
+        let mut p = Path::new();
+        p.rect(-rad_sky, -rad_sky, d as f32, d as f32);
+        c.fill_path(&p, &Paint::image(self.img.unwrap(), -rad_sky, -rad_sky, d as f32, d as f32, 0.0, 1.0));
+        c.restore();
     }
 }
 
@@ -243,11 +301,13 @@ impl Part for Twinkle {
         let img = *self.img.get_or_insert_with(|| {
             bake_radial(c, 64, &[(0.0, hexa("#ffffff", 1.0)), (0.12, hexa("#f2f4ff", 0.8)), (0.4, hexa("#cfd8ff", 0.12)), (1.0, hexa("#cfd8ff", 0.0))])
         });
+        in_sky(c, env);
         for st in &self.stars {
             let k = 0.5 + 0.5 * (env.t * st.3 + st.4).sin() * (env.t * st.3 * 0.37 + st.4 * 2.0).cos();
             let r = st.2 * env.s * (0.85 + 0.3 * k);
             blit_baked(c, img, st.0 * env.w, st.1 * env.h, r, r, 0.45 + 0.55 * k);
         }
+        c.restore();
     }
 }
 
@@ -274,7 +334,9 @@ impl Part for HoleSpot {
             return;
         }
         let k = 0.55 + 0.45 * (-self.a.cos()); // brighter on the approaching side
+        in_sky(c, env);
         blit_baked(c, img, x, y, rr * 0.45, rr * 0.2, k);
+        c.restore();
     }
 }
 
@@ -430,21 +492,313 @@ impl Part for Meteor {
     }
 }
 
+/// Fixed foreground: hills, pines, an observatory and a radio mast. Never moves,
+/// so the turning sky has something to turn against. Mast light blinks.
+struct Horizon {
+    cache: Cache,
+    glow: Option<ImageId>,
+}
+fn ridge(x: f32, k: f32, base: f32) -> f32 {
+    base + 0.018 * (x * 5.1 * k + 1.3).sin() + 0.011 * (x * 13.7 * k + 0.4).sin() + 0.005 * (x * 31.0 * k).sin()
+}
+const OBS: f32 = 0.74; // observatory x
+const MAST: f32 = 0.16; // mast x
+impl Part for Horizon {
+    fn resize(&mut self, _env: &Env) {
+        self.cache.invalidate();
+    }
+    fn step(&mut self, _env: &mut Env, _dt: f32) {}
+    fn draw(&mut self, c: &mut Cv, env: &Env) {
+        let (w, h, s) = (env.w, env.h, env.s);
+        self.cache.draw(c, |c| {
+            // violet-pink airglow hugging the horizon
+            let mut p = Path::new();
+            p.rect(0.0, 0.70 * h, w, 0.30 * h);
+            c.fill_path(&p, &Paint::linear_gradient(0.0, 0.70 * h, 0.0, 0.92 * h, hexa("#ff8fd0", 0.0), hexa("#b07cff", 0.16)));
+            // far hills
+            let n = 160;
+            let mut p = Path::new();
+            p.move_to(0.0, h);
+            for i in 0..=n {
+                let x = i as f32 / n as f32;
+                p.line_to(x * w, ridge(x, 1.0, 0.885) * h);
+            }
+            p.line_to(w, h);
+            p.close();
+            c.fill_path(&p, &Paint::color(hexa("#0d1028", 1.0)));
+            // near hills
+            let mut p = Path::new();
+            p.move_to(0.0, h);
+            for i in 0..=n {
+                let x = i as f32 / n as f32;
+                p.line_to(x * w, ridge(x + 3.0, 0.7, 0.93) * h);
+            }
+            p.line_to(w, h);
+            p.close();
+            let near = hexa("#05060f", 1.0);
+            c.fill_path(&p, &Paint::color(near));
+            // pines on the near ridge, thicker toward the edges
+            let mut r = Rng::new(77);
+            let mut x: f32 = 0.0;
+            while x < 1.0 {
+                let edge = (x - 0.5).abs() * 2.0;
+                if r.chance(0.25 + 0.7 * edge) && (x - OBS).abs() > 0.05 {
+                    let gy = ridge(x + 3.0, 0.7, 0.93) * h + 2.0;
+                    let th = r.range(0.025, 0.06) * h * (0.6 + 0.6 * edge);
+                    let tw = th * r.range(0.22, 0.32);
+                    let mut p = Path::new();
+                    p.move_to(x * w, gy - th);
+                    for k in 1..=4 {
+                        let f = k as f32 / 4.0;
+                        p.line_to(x * w + tw * f, gy - th + th * f * 0.95);
+                        p.line_to(x * w + tw * f * 0.45, gy - th + th * f * 0.95);
+                    }
+                    p.line_to(x * w, gy);
+                    for k in (1..=4).rev() {
+                        let f = k as f32 / 4.0;
+                        p.line_to(x * w - tw * f * 0.45, gy - th + th * f * 0.95);
+                        p.line_to(x * w - tw * f, gy - th + th * f * 0.95);
+                    }
+                    p.close();
+                    c.fill_path(&p, &Paint::color(near));
+                }
+                x += r.range(0.004, 0.012);
+            }
+            // observatory: drum + dome, slit faintly lit
+            let gy = ridge(OBS + 3.0, 0.7, 0.93) * h + 1.0;
+            let rd = 0.032 * h;
+            let mut p = Path::new();
+            p.rect(OBS * w - rd, gy - 0.034 * h, 2.0 * rd, 0.034 * h + 2.0);
+            p.arc(OBS * w, gy - 0.034 * h, rd, 0.0, PI, femtovg::Solidity::Hole);
+            c.fill_path(&p, &Paint::color(near));
+            let mut p = Path::new();
+            p.circle(OBS * w, gy - 0.034 * h, rd);
+            c.fill_path(&p, &Paint::color(near));
+            line(c, OBS * w + 0.25 * rd, gy - 0.034 * h - 0.95 * rd, OBS * w + 0.12 * rd, gy - 0.034 * h, 2.2 * s, hexa("#ff9fd8", 0.55));
+            line(c, OBS * w - 0.6 * rd, gy - 0.012 * h, OBS * w - 0.35 * rd, gy - 0.012 * h, 1.6 * s, hexa("#ffd9a0", 0.6));
+            // radio mast: thin lattice
+            let gy = ridge(MAST + 3.0, 0.7, 0.93) * h + 2.0;
+            let mh = 0.16 * h;
+            let mw = 0.006 * h;
+            let col = near;
+            line(c, MAST * w - mw, gy, MAST * w, gy - mh, 1.6 * s, col);
+            line(c, MAST * w + mw, gy, MAST * w, gy - mh, 1.6 * s, col);
+            let mut y = gy;
+            let mut left = true;
+            while y > gy - mh + 8.0 * s {
+                let f = (gy - y) / mh;
+                let y2 = y - 10.0 * s;
+                let f2 = (gy - y2) / mh;
+                let (a, b) = (mw * (1.0 - f), mw * (1.0 - f2));
+                if left {
+                    line(c, MAST * w - a, y, MAST * w + b, y2, 1.0 * s, col);
+                } else {
+                    line(c, MAST * w + a, y, MAST * w - b, y2, 1.0 * s, col);
+                }
+                left = !left;
+                y = y2;
+            }
+        });
+        // mast beacon: slow red blink
+        let img = *self.glow.get_or_insert_with(|| {
+            bake_radial(c, 32, &[(0.0, hexa("#ffd0d0", 1.0)), (0.2, hexa("#ff4a5a", 0.7)), (1.0, hexa("#ff2a40", 0.0))])
+        });
+        let ph = (env.t / 1.6).fract();
+        let k = if ph < 0.18 { (1.0 - ph / 0.18).max(0.0).powf(0.5) } else { 0.0 } * 0.9 + 0.1;
+        let gy = ridge(MAST + 3.0, 0.7, 0.93) * h + 2.0 - 0.16 * h;
+        blit_baked(c, img, MAST * w, gy, 9.0 * s, 9.0 * s, k);
+    }
+}
+
+/// Starlink train: a string of dots crossing together every few minutes,
+/// packets hopping along pink laser links between neighbours.
+struct Train {
+    img: Option<ImageId>,
+    rng: Rng,
+    t: f32,
+    wait: f32,
+    from: (f32, f32),
+    dir: (f32, f32),
+    n: usize,
+    dur: f32,
+}
+impl Part for Train {
+    fn step(&mut self, _env: &mut Env, dt: f32) {
+        if self.t >= 0.0 {
+            self.t += dt;
+            if self.t > self.dur {
+                self.t = -1.0;
+            }
+            return;
+        }
+        self.wait -= dt;
+        if self.wait <= 0.0 {
+            self.wait = self.rng.range(90.0, 170.0);
+            let r = &mut self.rng;
+            let ang = r.range(-0.35, 0.25) + if r.chance(0.5) { 0.0 } else { PI };
+            self.dir = (ang.cos(), ang.sin() * 0.6);
+            self.from = (if self.dir.0 > 0.0 { -0.05 } else { 1.05 }, r.range(0.12, 0.6));
+            self.n = 12 + (r.next() * 10.0) as usize;
+            self.dur = r.range(55.0, 80.0);
+            self.t = 0.0;
+        }
+    }
+    fn draw(&mut self, c: &mut Cv, env: &Env) {
+        if self.t < 0.0 {
+            return;
+        }
+        let img = *self.img.get_or_insert_with(|| {
+            bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.25, hexa("#e6ecff", 0.5)), (1.0, hexa("#cfd8ff", 0.0))])
+        });
+        let span = 1.25 + 0.03 * self.n as f32; // head travels this far (frac of w)
+        let head = self.t / self.dur * span;
+        let gap = 0.028;
+        let mut prev: Option<(f32, f32, f32)> = None;
+        for i in 0..self.n {
+            let d = head - i as f32 * gap;
+            let (x, y) = ((self.from.0 + self.dir.0 * d) * env.w, self.from.1 * env.h + self.dir.1 * d * env.w);
+            let on = d > 0.0 && x > -20.0 && x < env.w + 20.0;
+            // sunlit: each dot fades in a little after the one ahead
+            let a = if on { (d / 0.08).min(1.0) * (0.8 + 0.2 * (env.t * 0.9 + i as f32).sin().max(0.0)) } else { 0.0 };
+            if a > 0.01 {
+                blit_baked(c, img, x, y, 5.0 * env.s, 5.0 * env.s, a);
+                if let Some((x0, y0, a0)) = prev {
+                    let pulse = ((env.t * 1.3 - i as f32 * 0.35).sin() * 0.5 + 0.5).powi(6);
+                    line(c, x0, y0, x, y, 1.0 * env.s, hexa("#ff8fd0", 0.08 + 0.4 * pulse * a.min(a0)));
+                }
+                prev = Some((x, y, a));
+            } else {
+                prev = None;
+            }
+        }
+    }
+}
+
+/// Space station: the brightest thing in the sky, steady, crossing every few
+/// minutes and fading out as it slips into Earth's shadow.
+struct Station {
+    img: Option<ImageId>,
+    rng: Rng,
+    t: f32,
+    wait: f32,
+    y0: f32,
+    y1: f32,
+    ltr: bool,
+    dur: f32,
+}
+impl Part for Station {
+    fn step(&mut self, _env: &mut Env, dt: f32) {
+        if self.t >= 0.0 {
+            self.t += dt;
+            if self.t > self.dur {
+                self.t = -1.0;
+            }
+            return;
+        }
+        self.wait -= dt;
+        if self.wait <= 0.0 {
+            self.wait = self.rng.range(150.0, 280.0);
+            self.y0 = self.rng.range(0.35, 0.7);
+            self.y1 = self.rng.range(0.05, 0.3);
+            self.ltr = self.rng.chance(0.5);
+            self.dur = self.rng.range(60.0, 80.0);
+            self.t = 0.0;
+        }
+    }
+    fn draw(&mut self, c: &mut Cv, env: &Env) {
+        if self.t < 0.0 {
+            return;
+        }
+        let img = *self.img.get_or_insert_with(|| {
+            bake_radial(c, 48, &[(0.0, hexa("#ffffff", 1.0)), (0.18, hexa("#fff3dc", 0.75)), (0.5, hexa("#ffe2b8", 0.12)), (1.0, hexa("#ffd9a8", 0.0))])
+        });
+        let k = self.t / self.dur;
+        let u = if self.ltr { -0.04 + 1.08 * k } else { 1.04 - 1.08 * k };
+        // shallow arc, highest mid-way
+        let y = self.y0 + (self.y1 - self.y0) * (k * PI).sin().max(0.0).powf(0.7);
+        let a = (k / 0.12).min(1.0) * ((0.9 - k) / 0.2).clamp(0.0, 1.0);
+        if a > 0.01 {
+            blit_baked(c, img, u * env.w, y * env.h, 11.0 * env.s, 11.0 * env.s, a);
+        }
+    }
+}
+
+/// A night flight now and then: red/green nav lights and a white strobe.
+struct Plane {
+    img: Option<ImageId>,
+    rng: Rng,
+    t: f32,
+    wait: f32,
+    y: f32,
+    ltr: bool,
+    dur: f32,
+}
+impl Part for Plane {
+    fn step(&mut self, _env: &mut Env, dt: f32) {
+        if self.t >= 0.0 {
+            self.t += dt;
+            if self.t > self.dur {
+                self.t = -1.0;
+            }
+            return;
+        }
+        self.wait -= dt;
+        if self.wait <= 0.0 {
+            self.wait = self.rng.range(70.0, 140.0);
+            self.y = self.rng.range(0.45, 0.78);
+            self.ltr = self.rng.chance(0.5);
+            self.dur = self.rng.range(90.0, 130.0);
+            self.t = 0.0;
+        }
+    }
+    fn draw(&mut self, c: &mut Cv, env: &Env) {
+        if self.t < 0.0 {
+            return;
+        }
+        let img = *self.img.get_or_insert_with(|| {
+            bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.2, hexa("#ffffff", 0.5)), (1.0, hexa("#ffffff", 0.0))])
+        });
+        let k = self.t / self.dur;
+        let u = if self.ltr { -0.03 + 1.06 * k } else { 1.03 - 1.06 * k };
+        let (x, y) = (u * env.w, (self.y - 0.04 * k) * env.h);
+        let sp = 4.0 * env.s * if self.ltr { 1.0 } else { -1.0 };
+        let r = 2.2 * env.s;
+        // red on the left wing, green on the right, as seen from below
+        fill_circle(c, x - sp, y, r * 0.6, hexa("#ff4a5a", 0.9));
+        fill_circle(c, x + sp, y, r * 0.6, hexa("#5affa0", 0.9));
+        let ph = (self.t / 1.3).fract();
+        if ph < 0.06 || (ph > 0.14 && ph < 0.2) {
+            blit_baked(c, img, x, y, 8.0 * env.s, 8.0 * env.s, 0.95);
+        }
+    }
+}
+
 pub fn world(cfg: &Config, w: f32, h: f32) -> World {
     let mut r = Rng::new(42);
-    let stars = (0..40)
-        .map(|_| (r.next(), r.next(), r.range(5.0, 12.0), r.range(1.5, 4.0), r.range(0.0, 6.3)))
-        .collect();
+    // twinkling stars anywhere on the turning sky disc
+    let rad = sky_radius(w, h);
+    let (px, py) = (POLE.0 * w, POLE.1 * h);
+    let mut stars = Vec::new();
+    while stars.len() < 60 {
+        let (x, y) = (r.range(-1.0, 1.0), r.range(-1.0, 1.0));
+        if x * x + y * y < 1.0 {
+            stars.push(((px + x * rad) / w, (py + y * rad) / h, r.range(5.0, 12.0), r.range(1.5, 4.0), r.range(0.0, 6.3)));
+        }
+    }
     let parts: Parts = vec![
-        ("sky", Box::new(Sky { cache: Cache::default() })),
+        ("sky", Box::new(Sky { img: None, key: (0, 0) })),
         ("twinkle", Box::new(Twinkle { img: None, stars })),
         ("hole", Box::new(HoleSpot { img: None, a: 1.0 })),
         ("sats", Box::new({
             let mut rng = Rng::new(31);
-            let s = (0..5).map(|_| Sats::spawn(&mut rng, true)).collect();
+            let s = (0..11).map(|_| Sats::spawn(&mut rng, true)).collect();
             Sats { img: None, rng, s, link: None, wait: 4.0 }
         })),
+        ("train", Box::new(Train { img: None, rng: Rng::new(5), t: -1.0, wait: 20.0, from: (0.0, 0.0), dir: (1.0, 0.0), n: 0, dur: 1.0 })),
+        ("station", Box::new(Station { img: None, rng: Rng::new(8), t: -1.0, wait: 50.0, y0: 0.5, y1: 0.2, ltr: true, dur: 1.0 })),
+        ("plane", Box::new(Plane { img: None, rng: Rng::new(12), t: -1.0, wait: 35.0, y: 0.6, ltr: true, dur: 1.0 })),
         ("meteor", Box::new(Meteor { rng: Rng::new(9), img: None, live: Vec::new(), wait: 4.0, shower: 40.0 })),
+        ("horizon", Box::new(Horizon { cache: Cache::default(), glow: None })),
     ];
     World::new(cfg, w, h, parts)
 }
