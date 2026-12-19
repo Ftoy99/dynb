@@ -14,7 +14,7 @@ gortex query callers ID                           # who calls it (also: calls, u
 gortex explore "how a shader backdrop is drawn"   # working set for a task
 ```
 
-Read a whole file only when you need most of it. Shaders, manifests and docs: read or grep them directly. Without gortex, use `rg`.
+`callers` and `usages` miss many method calls (`atlas.draw(..)`): confirm with grep before changing or deleting a method. Read a whole file only when you need most of it. Shaders, manifests and docs: read or grep them directly. Without gortex, use `rg`.
 
 ## Write the least code that fully works
 
