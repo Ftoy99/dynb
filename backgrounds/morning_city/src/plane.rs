@@ -88,7 +88,7 @@ fn argb(a: u8, r: u8, g: u8, b: u8, mul: f32) -> Color {
 
 impl Part for Plane {
     fn step(&mut self, _env: &mut Env, dt: f32) {
-        self.t += dt;
+        self.t = (self.t + dt * 1.1) % 1.0;
         if !self.active {
             self.trail_fade = (self.trail_fade - dt / 12.0).max(0.0);
             self.wait -= dt;
@@ -107,7 +107,7 @@ impl Part for Plane {
 
     fn draw(&mut self, c: &mut Cv, env: &Env) {
         let (w, h, s) = (env.w, env.h, env.s);
-        let blink = (self.t * 1.1) % 1.0;
+        let blink = self.t;
         let vx = self.dir * self.speed * w;
         let vy = self.climb * h;
         let ang = vy.atan2(vx);

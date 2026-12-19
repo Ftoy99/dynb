@@ -4,5 +4,6 @@
   "description": "A sky gradient and one drifting glow. Replace with your own.",
   "author": "",
   "version": "0.1.0",
+  "min_dynb": "1.1.0",
   "default": false
 }

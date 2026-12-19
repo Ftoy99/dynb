@@ -32,7 +32,6 @@ pub struct Reactor {
     steam: Vec<Steam>,
     acc: [f32; 2],
     rng: Rng,
-    t: f32,
     /// steam puff levels + per light (level row, screen top-left)
     atlas: Atlas,
     sp: Option<(Spr, Vec<(Spr, f32, f32)>)>,
@@ -45,7 +44,6 @@ impl Reactor {
             steam: Vec::with_capacity(128),
             acc: [0.0; 2],
             rng: Rng::new(0x5EA4),
-            t: 0.0,
             atlas: Atlas::default(),
             sp: None,
         }
@@ -120,7 +118,6 @@ impl Part for Reactor {
     }
 
     fn step(&mut self, env: &mut Env, dt: f32) {
-        self.t += dt;
         let s = env.s;
         // age + move: Gravity (angle 0 = +x) with wind, Wander on x
         let gx = (0.8 + 3.0 * env.wind) * s;

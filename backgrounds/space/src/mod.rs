@@ -5,6 +5,7 @@
 //! a few satellites (with a rare laser link), one hot spot orbiting the black
 //! hole, and now and then one meteor line.
 
+use crate::api::kit::{level, Atlas, Spr};
 use crate::api::util::{bake_radial, blit_baked, fill_circle, hexa, line, Cache, Cv, Rng};
 
 /// Star field turns once per this many seconds around the pole (Polaris).
@@ -876,8 +877,14 @@ impl Part for Horizon {
 
 /// Starlink train: a string of dots crossing together every few minutes,
 /// packets hopping along pink laser links between neighbours.
+#[derive(Default)]
 struct Train {
     img: Option<ImageId>,
+    atlas: Atlas,
+    /// dot, link, packet link along a row, packet link across rows: `LV` alpha levels each
+    cells: [Spr; 4],
+    /// `env.s` the cells were painted for
+    at_s: f32,
     rng: Rng,
     t: f32,
     wait: f32,
@@ -886,6 +893,49 @@ struct Train {
     n: usize,
     rows: usize,
     dur: f32,
+}
+const LV: usize = 32;
+/// line widths of `Train::cells[1..]`
+const LINKS: [(&str, f32); 3] = [("#ff8fd0", 1.0), ("#ff8fd0", 1.4), ("#8fe8ff", 1.4)];
+impl Train {
+    fn paint_cells(&mut self, c: &mut Cv, s: f32) {
+        let img = *self.img.get_or_insert_with(|| {
+            bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.25, hexa("#e6ecff", 0.5)), (1.0, hexa("#cfd8ff", 0.0))])
+        });
+        self.atlas.begin(34 * LV as u32);
+        self.cells[0] = self.atlas.alloc_levels(32.0, 32.0, LV);
+        for (cell, (_, lw)) in self.cells[1..].iter_mut().zip(LINKS) {
+            *cell = self.atlas.alloc_levels(8.0, 2.0 * (lw * s + 3.0), LV); // twice the size: smooth when tilted
+        }
+        self.atlas.create(c);
+        for k in 0..LV {
+            let a = (k + 1) as f32 / LV as f32;
+            self.atlas.paint(c, self.cells[0].level(k), false, |c| blit_baked(c, img, 16.0, 16.0, 16.0, 16.0, a));
+            for (cell, (col, lw)) in self.cells[1..].iter().zip(LINKS) {
+                let y = cell.h / 2.0;
+                self.atlas.paint(c, cell.level(k), false, |c| line(c, 0.0, y, 8.0, y, 2.0 * lw * s, hexa(col, 0.5 * a)));
+            }
+        }
+        self.at_s = s;
+    }
+    /// All links of one direction in one draw: `(from, to, cell, alpha)`.
+    fn draw_links(&self, c: &mut Cv, links: &[((f32, f32), (f32, f32), usize, f32)]) {
+        let Some(&(a, b, ..)) = links.first() else { return };
+        let ang = (b.1 - a.1).atan2(b.0 - a.0);
+        let (sn, cs) = ang.sin_cos();
+        let quads = links.iter().filter_map(|&(a, b, i, al)| {
+            let cell = self.cells[i].level(level(al, 0.5, LV)?);
+            let (x, y) = (a.0 * cs + a.1 * sn, a.1 * cs - a.0 * sn);
+            let (len, hh) = ((b.0 - a.0).hypot(b.1 - a.1), cell.h / 4.0);
+            // without the outer pixels, which would fade the ends when stretched
+            Some(self.atlas.quad(Spr { x: cell.x + 1.0, w: cell.w - 2.0, ..cell }, x, y - hh, x + len, y + hh))
+        });
+        let quads = quads.collect();
+        c.save();
+        c.rotate(ang);
+        self.atlas.draw(c, quads, true, Color::white());
+        c.restore();
+    }
 }
 impl Part for Train {
     fn step(&mut self, _env: &mut Env, dt: f32) {
@@ -913,10 +963,10 @@ impl Part for Train {
         if self.t < 0.0 {
             return;
         }
-        let img = *self.img.get_or_insert_with(|| {
-            bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.25, hexa("#e6ecff", 0.5)), (1.0, hexa("#cfd8ff", 0.0))])
-        });
         let (w, h, sc) = (env.w, env.h, env.s);
+        if self.at_s != sc {
+            self.paint_cells(c, sc);
+        }
         let gap = 0.028; // along track, frac of w
         let span = 1.3 + gap * (self.n + self.rows) as f32;
         let head = self.t / self.dur * span;
@@ -941,7 +991,6 @@ impl Part for Train {
             }
         }
         let n = self.n;
-        let at = |row: usize, i: usize| pos[row * n + i];
         // mesh: links along each row and across to the neighbour row
         let mut links: Vec<(usize, usize)> = Vec::new();
         for row in 0..self.rows {
@@ -955,6 +1004,14 @@ impl Part for Train {
                 }
             }
         }
+        // [along a row, across rows]
+        let mut lines = [vec![], vec![]];
+        let mut dots = vec![];
+        let mut dot = |x: f32, y: f32, r: f32, a: f32| {
+            if let Some(k) = level(a, 1.0, LV) {
+                dots.push(self.atlas.quad(self.cells[0].level(k), x - r, y - r, x + r, y + r));
+            }
+        };
         for (li, &(p, q)) in links.iter().enumerate() {
             let (a, b) = (pos[p], pos[q]);
             let al = a.2.min(b.2);
@@ -962,7 +1019,7 @@ impl Part for Train {
                 continue;
             }
             let pulse = ((env.t * 1.1 + li as f32 * 0.73).sin() * 0.5 + 0.5).powi(8);
-            line(c, a.0, a.1, b.0, b.1, 1.0 * sc, hexa("#ff8fd0", (0.05 + 0.35 * pulse) * al));
+            lines[(q == p + n) as usize].push(((a.0, a.1), (b.0, b.1), 1, (0.05 + 0.35 * pulse) * al));
         }
         // packets hopping across the mesh: each picks a new link every hop
         let hop = 0.9;
@@ -978,19 +1035,17 @@ impl Part for Train {
                 continue;
             }
             let f = tt.fract();
-            let cross = q == p + n; // between rows: cyan, along a row: pink
-            let col = if cross { hexa("#8fe8ff", 0.5 * al) } else { hexa("#ff8fd0", 0.5 * al) };
-            line(c, a.0, a.1, b.0, b.1, 1.4 * sc, col);
-            blit_baked(c, img, a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f, 4.5 * sc, 4.5 * sc, al);
+            let cross = (q == p + n) as usize; // between rows: cyan, along a row: pink
+            lines[cross].push(((a.0, a.1), (b.0, b.1), 2 + cross, 0.5 * al));
+            dot(a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f, 4.5 * sc, al);
         }
-        for row in 0..self.rows {
-            for i in 0..n {
-                let (x, y, a) = at(row, i);
-                if a > 0.01 {
-                    blit_baked(c, img, x, y, 5.0 * sc, 5.0 * sc, a);
-                }
-            }
+        for &(x, y, a) in &pos {
+            dot(x, y, 5.0 * sc, a);
         }
+        for l in &lines {
+            self.draw_links(c, l);
+        }
+        self.atlas.draw(c, dots, true, Color::white());
     }
 }
 
@@ -1115,7 +1170,7 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
             let s = (0..11).map(|_| Sats::spawn(&mut rng, true)).collect();
             Sats { img: None, rng, s, link: None, wait: 4.0 }
         })),
-        ("train", Box::new(Train { img: None, rng: Rng::new(5), t: -1.0, wait: 20.0, from: (0.0, 0.0), dir: (1.0, 0.0), n: 0, rows: 3, dur: 1.0 })),
+        ("train", Box::new(Train { rng: Rng::new(5), t: -1.0, wait: 20.0, ..Train::default() })),
         ("station", Box::new(Station { img: None, rng: Rng::new(8), t: -1.0, wait: 50.0, y0: 0.5, y1: 0.2, ltr: true, dur: 1.0 })),
         ("plane", Box::new(Plane { img: None, rng: Rng::new(12), t: -1.0, wait: 35.0, y: 0.6, ltr: true, dur: 1.0 })),
         ("meteor", Box::new(Meteor { rng: Rng::new(9), img: None, live: Vec::new(), wait: 4.0, shower: 40.0 })),

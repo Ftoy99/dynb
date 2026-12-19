@@ -102,7 +102,8 @@ impl Part for Drones {
     fn step(&mut self, env: &mut Env, dt: f32) {
         let r = &mut self.rng;
         for a in self.drones.iter_mut() {
-            a.ph += dt;
+            // every blink and bob below repeats after 10 PI s
+            a.ph = (a.ph + dt) % (10.0 * std::f32::consts::PI);
             match a.st {
                 St::Wait => {
                     a.t -= dt;

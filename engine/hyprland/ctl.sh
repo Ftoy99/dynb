@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # dynb control for Hyprland (CLI; the tray icon lives in the app itself).
-# Settings: ~/.config/dynb/settings (PRESET, FPS, SPEED, PRESETS=installed ids,
+# Settings: ~/.config/dynb/settings (PRESET, FPS, SPEED, MONITORS=different|same, PRESETS=installed ids,
 # UPDATE=engine|off, CHANNEL=release|main, SPARSE=off to keep a full clone); run.sh reads them.
 # Updates follow GitHub releases (tags vX.Y.Z); CHANNEL=main follows the main branch (dev machines).
 usage="usage: ctl.sh <command>
-  wallpaper:   status | toggle | start | stop | restart | pause | resume | menu | fps N | use ID
+  wallpaper:   start | stop | restart | pause | resume | fps N | use ID
+               monitors different|same          own scene per monitor, or one for all (less CPU)
   backgrounds: list | install ID | remove ID | new ID [\"Name\"] | preview ID [secs] | thumb ID | index
-  engine:      check | update | verify TAG | build [--if-stale] | migrate | full
+  engine:      check | update | verify TAG | build [--if-stale] | full
   benchmark:   bench [secs]                        the running wallpaper, live
                bench ID [WxH]                      one background, offscreen
                bench-all [--quick|--thorough] [ID...]   all backgrounds: table, history, HTML report
@@ -37,6 +38,8 @@ target="${DYNB_TARGET:-$engine/target}"; bin="${DYNB_BIN:-$target/release/dynb}"
 # DYNB_TEST=1: never restart the wallpaper or pop notifications (scripted tests)
 note() { [ -z "$DYNB_TEST" ] && command -v notify-send >/dev/null && notify-send -a DynB "DynB" "$1"; echo "$1"; }
 die() { echo "$1" >&2; exit 1; }
+# an update must finish even if the store window that started it is closed
+trap '' PIPE
 setkey() { sed -i "s/^$1=.*/$1=$2/" "$conf"; grep -q "^$1=" "$conf" || echo "$1=$2" >> "$conf"; }
 
 # ---- wallpaper process ----
@@ -50,23 +53,6 @@ stop() { pkill -f "$here/run.sh" 2>/dev/null; pkill -TERM -x dynb 2>/dev/null; }
 restart_if_running() { [ -z "$DYNB_TEST" ] && [ "$(state)" != off ] && { stop; sleep 0.5; start; }; return 0; }
 # dynb toggles pause on SIGUSR1 (keeps the tray alive)
 toggle_pause() { pkill -USR1 -x dynb; }
-
-# CPU since last call (% of one core), RSS, drawn fps per screen
-stats() {
-  local now t=0 r=0 p prev pt pc cpu fps
-  for p in $(pids); do
-    t=$((t + $(awk '{print $14+$15}' /proc/$p/stat 2>/dev/null || echo 0)))
-    r=$((r + $(awk '/VmRSS/{print $2}' /proc/$p/status 2>/dev/null || echo 0)))
-  done
-  now=$(date +%s%N)
-  prev=$(cat "$rt/cpu.prev" 2>/dev/null); echo "$now $t" > "$rt/cpu.prev"
-  pt=${prev% *}; pc=${prev#* }
-  if [ -n "$prev" ] && [ "$now" -gt "$pt" ] && [ "$t" -ge "$pc" ]; then
-    cpu=$(( (t - pc) * 1000000000 / $(getconf CLK_TCK) * 100 / (now - pt) ))
-  else cpu="?"; fi
-  fps=$(awk '$1=="fps"{print $2}' "$rt/usage" 2>/dev/null)
-  S_CPU=$cpu; S_LONG="CPU ${cpu}% of a core · RAM $((r / 1024)) MB · drawn fps ${fps:-?}"
-}
 
 # ---- build ----
 stale() {
@@ -97,12 +83,12 @@ shot() {
 # ---- backgrounds + sparse checkout ----
 valid_id() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "bad id \"$1\" (letters, digits, _ and - only)"; }
 is_sparse() { [ "$(git -C "$repo" config --bool core.sparseCheckout 2>/dev/null)" = true ]; }
-tracked() { git -C "$repo" cat-file -e "HEAD:backgrounds/$1/manifest.json" 2>/dev/null; }
+tracked() { git -C "$repo" cat-file -e "${2:-HEAD}:backgrounds/$1/manifest.json" 2>/dev/null; } # ID [COMMIT]
 present() { [ -f "$bgdir/$1/manifest.json" ] && { system || [ -f "$bgdir/$1/src/mod.rs" ]; }; }
-# package install (AUR etc.): read-only tree marked by .system, every background built in,
-# updates come from the package manager
+# package install (AUR) or release tarball: marked by .system, every background built in,
+# no sources to rebuild from
 system() { [ -f "$repo/.system" ]; }
-pkg_only() { system && { note "DynB is installed by your package manager: all backgrounds are included. Update with it (rebuild the package, or yay -Syu dynb-git once it is on the AUR)."; exit 1; }; return 0; }
+pkg_only() { system && { note "This DynB has all backgrounds built in and does not update itself. Update it the way you installed it: rebuild the package, or download the new release." >&2; exit 1; }; return 0; }
 installed_ids() {
   if system; then ls "$bgdir" | while read -r d; do [ -f "$bgdir/$d/manifest.json" ] && echo "$d"; done; return; fi
   printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } | awk 'NF && !s[$0]++'
@@ -113,48 +99,28 @@ sparse_dirs() { echo engine; installed_ids | sed 's#^#backgrounds/#'; }
 # untracked local folders are never touched
 apply_sparse() { git -C "$repo" sparse-checkout set --cone $(sparse_dirs); }
 
-migrate() {
-  system && return 0
-  git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git checkout, nothing to do"; touch "$cache/migrated"; return 0; }
-  # leftovers of the old layout (app/ build dir, no tracked files left in it)
-  if [ -d "$repo/app" ] && [ -z "$(git -C "$repo" ls-files app hyprland)" ]; then
-    rm -rf "$repo/app/target" && rmdir "$repo/app" 2>/dev/null
-    rmdir "$repo/hyprland" 2>/dev/null
-    echo "removed old app/target build dir"
-  fi
-  if [ "$SPARSE" = off ]; then echo "SPARSE=off: keeping the full checkout"; touch "$cache/migrated"; return 0; fi
-  [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null | head -1)" ] && { echo "local changes in the repo, not converting (run ctl.sh migrate after committing)"; return 1; }
-  apply_sparse || return 1
-  # later fetches skip file contents; checkout fetches only what the sparse set needs
-  git -C "$repo" config remote.origin.promisor true
-  git -C "$repo" config remote.origin.partialclonefilter blob:none
-  touch "$cache/migrated"
-  echo "sparse checkout: $(sparse_dirs | tr '\n' ' ')"
-}
 full() {
   setkey SPARSE off
-  git -C "$repo" sparse-checkout disable && echo "full checkout (all backgrounds); ctl.sh migrate to go back after removing SPARSE=off"
+  git -C "$repo" sparse-checkout disable && echo "full checkout (all backgrounds)"
 }
 
 install_bg() {
   pkg_only
-  local id="$1" br
+  local id="$1"
   valid_id "$id"
   if present "$id" && ! tracked "$id"; then echo "$id is a local folder, already built in"; return 0; fi
   if ! tracked "$id"; then
-    # not in this version: main channel pulls; release channel needs a newer release first
-    if [ "$CHANNEL" = main ]; then
-      git -C "$repo" fetch -q origin main || die "offline? fetch failed"
-      git -C "$repo" cat-file -e "origin/main:backgrounds/$id/manifest.json" 2>/dev/null || die "no background \"$id\" on GitHub"
-      git -C "$repo" pull --ff-only -q origin main || die "engine update failed (local changes?)"
-    else
-      die "$id is not in dynb v$(local_version): update to a newer release first (ctl.sh update)"
-    fi
+    # newer than this version: update first, then go on with the new ctl.sh
+    pull_source "$id"; [ $? = 1 ] && exit 1
+    tracked "$id" || die "no background \"$id\" in the latest DynB"
+    DYNB_PULLED=1 exec "$0" install "$id"
   fi
   save_installed $(installed_ids) "$id"
   if is_sparse; then apply_sparse || die "sparse checkout failed"; fi
   build || die "build failed, see $rt/build.log"
   note "installed $id"
+  [ -n "$DYNB_PULLED" ] && restart_if_running
+  return 0
 }
 remove_bg() {
   pkg_only
@@ -195,10 +161,10 @@ new_bg() {
   valid_id "$id"
   [ -e "$bgdir/$id" ] && die "backgrounds/$id already exists"
   cp -r "$engine/template" "$bgdir/$id"
-  python3 - "$bgdir/$id/manifest.json" "$id" "$name" "$(git -C "$repo" config user.name || true)" <<'EOF'
+  python3 - "$bgdir/$id/manifest.json" "$id" "$name" "$(git -C "$repo" config user.name || true)" "$(source_version)" <<'EOF'
 import json, sys
-p, i, n, a = sys.argv[1:]
-m = json.load(open(p)); m.update(id=i, name=n, author=a, version="0.1.0", default=False)
+p, i, n, a, v = sys.argv[1:]
+m = json.load(open(p)); m.update(id=i, name=n, author=a, version="0.1.0", min_dynb=v, default=False)
 json.dump(m, open(p, "w"), indent=2); open(p, "a").write("\n")
 EOF
   build || die "build failed, see $rt/build.log"
@@ -226,7 +192,7 @@ d = sys.argv[1]; p = f"{d}/index.json"
 try: old = json.load(open(p)).get("backgrounds", [])
 except Exception: old = []
 byid = {b["id"]: b for b in old}
-keys = ["id", "name", "description", "author", "version", "default"]
+keys = ["id", "name", "description", "author", "version", "min_dynb", "default"]
 for x in sorted(os.listdir(d)):
     m = f"{d}/{x}/manifest.json"
     if os.path.isfile(m):
@@ -240,11 +206,13 @@ EOF
 
 # ---- engine updates ----
 API="https://api.github.com/repos/Ftoy99/dynb/releases/latest"
+# version of the sources here (on main: the next release)
+source_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$engine/Cargo.toml" 2>/dev/null | head -1; }
 # X.Y.Z: release tag checked out, else the built binary, else Cargo.toml
 local_version() {
   local v; v=$(git -C "$repo" describe --tags --abbrev=0 2>/dev/null)
   [ -z "$v" ] && [ -x "$bin" ] && v=$("$bin" --version 2>/dev/null | awk '{print $2}')
-  [ -z "$v" ] && v=$(sed -n 's/^version = "\(.*\)"/\1/p' "$engine/Cargo.toml" 2>/dev/null | head -1)
+  [ -z "$v" ] && v=$(source_version)
   echo "${v#v}"
 }
 # Public key(s) that sign release tags, one per line. The private key is not on GitHub, so a
@@ -296,25 +264,36 @@ check() {
   else msg="check failed (offline?)"; fi
   write_update "$ahead" "$tag" "$msg"; echo "$msg"
 }
-# release: check out the newest release tag if its signature is good (detached; the sparse set stays);
-# CHANNEL=main: fast-forward main (dev machines, no signature check). Rebuild + restart either way.
-update() {
-  pkg_only
+# Get the newest sources, without building. Returns 0 new sources, 1 failed (reason on stderr),
+# 2 nothing newer. Release: check out the newest release tag if its signature is good (detached;
+# the sparse set stays). CHANNEL=main: fast-forward main (dev machines, no signature check).
+pull_source() {
   local tag cur commit
   if [ "$CHANNEL" = main ]; then
+    cur=$(git -C "$repo" rev-parse HEAD)
+    git -C "$repo" fetch -q origin main || { note "Update failed (offline?)" >&2; return 1; }
+    commit=$(git -C "$repo" rev-parse FETCH_HEAD)
+    [ -z "$1" ] || tracked "$1" "$commit" || die "no background \"$1\" in the latest DynB"
     git -C "$repo" checkout -q main 2>/dev/null
-    git -C "$repo" pull --ff-only -q origin main || { note "Update failed (local changes or offline)"; return 1; }
+    git -C "$repo" merge --ff-only -q "$commit" || { note "Update failed (local changes?)" >&2; return 1; }
     write_update 0 main "updated to main $(git -C "$repo" rev-parse --short HEAD) $(date '+%F %H:%M')"
-  else
-    cur=$(local_version); tag=$(latest_tag)
-    [ -z "$tag" ] && { echo "no release"; return 1; }
-    newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; return 0; }
-    git -C "$repo" fetch -q --tags origin || { note "Update failed (offline?)"; return 1; }
-    commit=$(verify_tag "$tag") || { write_update 0 "$tag" "$tag refused: bad signature"; note "Update refused: $tag is not signed with the DynB release key. Nothing was changed."; return 1; }
-    git -C "$repo" checkout -q --detach "$commit" || { note "Update failed (local changes?)"; return 1; }
-    write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
+    [ "$cur" != "$(git -C "$repo" rev-parse HEAD)" ] || return 2
+    return 0
   fi
-  build || { note "Updated, but the build failed: see $rt/build.log"; return 1; }
+  cur=$(local_version); tag=$(latest_tag)
+  [ -z "$tag" ] && { echo "no release found (offline?)" >&2; return 1; }
+  newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; return 2; }
+  git -C "$repo" fetch -q --tags origin || { note "Update failed (offline?)" >&2; return 1; }
+  commit=$(verify_tag "$tag") || { write_update 0 "$tag" "$tag refused: bad signature"; note "Update refused: $tag is not signed with the DynB release key. Nothing was changed." >&2; return 1; }
+  [ -z "$1" ] || tracked "$1" "$commit" || die "no background \"$1\" in $tag"
+  git -C "$repo" checkout -q --detach "$commit" || { note "Update failed (local changes?)" >&2; return 1; }
+  write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
+}
+update() {
+  pkg_only
+  pull_source
+  case $? in 1) return 1 ;; 2) [ "$CHANNEL" = main ] || return 0 ;; esac
+  build || { note "Updated, but the build failed: see $rt/build.log" >&2; return 1; }
   note "DynB updated to v$(local_version)"
   restart_if_running
 }
@@ -434,20 +413,14 @@ EOF
 }
 
 case "$1" in
-  status)
-    s=$(state)
-    case $s in
-      running) stats; txt="󰸉 ${S_CPU}%"; tip="DynB: $PRESET, target ${FPS} fps\\n$S_LONG\\nclick pause, right-click menu" ;;
-      paused)  txt="󰏤"; tip="DynB paused — click resume, right-click menu" ;;
-      off)     txt="󰸉"; tip="DynB off — click start, right-click menu" ;;
-    esac
-    printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' "$txt" "$s" "$tip" ;;
-  toggle) case $(state) in running|paused) toggle_pause ;; off) start ;; esac ;;
   pause) [ "$(state)" = running ] && toggle_pause ;;
   resume) [ "$(state)" = paused ] && toggle_pause ;;
   start) [ "$(state)" = off ] && start ;;
   stop) stop ;;
   restart) stop; sleep 0.5; start ;;
+  monitors)
+    case "$2" in different | same) ;; *) die "usage: ctl.sh monitors different|same" ;; esac
+    setkey MONITORS "$2"; restart_if_running ;;
   fps) f=${2:-30}; [ "$f" -ge 30 ] 2>/dev/null || f=30; setkey FPS "$f"; restart_if_running ;;
   use|preset) use_bg "$2" ;;
   list) list_bg ;;
@@ -461,7 +434,6 @@ case "$1" in
   update) update ;;
   verify) verify_tag "$2" ;;
   build) build "$2" ;;
-  migrate) migrate ;;
   full) full ;;
   bench) if [ -z "$2" ] || [[ "$2" =~ ^[0-9]+$ ]]; then bench_live "$2"; else bench_offline "$2" "$3"; fi ;;
   bench-all) suite run "${@:2}" ;;
@@ -469,20 +441,5 @@ case "$1" in
   bench-baseline) suite baseline ;;
   bench-report) suite show ;;
   bench-copy) bench_copy "$2" ;;
-  menu)
-    s=$(state)
-    case $s in running) first="󰏤  Pause" ;; paused) first="󰐊  Resume" ;; off) first="󰐊  Start" ;; esac
-    stats
-    opts="$first\n󰑓  Restart\n󰓛  Stop\n󰔛  FPS 120\n󰔛  FPS 60\n󰔛  FPS 30 (lightest)\n󰓅  Benchmark: $S_LONG"
-    for p in $(installed_ids) $(list_bg | awk '$3=="local"{print $2}'); do present "$p" && opts="$opts\n󰸉  Background: $p"; done
-    opts="$opts\n󰚰  Update from GitHub"
-    pick=$(printf "$opts" | rofi -dmenu -i -p "DynB ($s, $PRESET, ${FPS} fps)")
-    case "$pick" in
-      *Pause|*Resume) toggle_pause ;; *Start) start ;;
-      *Restart) "$0" restart ;; *Stop) stop ;;
-      *"FPS 120"*) "$0" fps 120 ;; *"FPS 60"*) "$0" fps 60 ;; *"FPS 30"*) "$0" fps 30 ;;
-      *"Background: "*) "$0" use "${pick##*Background: }" ;;
-      *Update*) "$0" update ;;
-    esac ;;
   *) echo "$usage"; exit 1 ;;
 esac

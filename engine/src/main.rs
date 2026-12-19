@@ -10,6 +10,7 @@ mod api;
 mod backgrounds;
 mod bench;
 mod report;
+mod shared;
 mod tray;
 
 use std::{
@@ -57,9 +58,9 @@ extern "C" fn on_usr1(_: libc::c_int) {
 }
 
 fn write_state(paused: bool) {
-    let d = format!("{}/dynb", std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into()));
+    let d = shared::runtime_dir();
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(format!("{d}/state"), if paused { "paused" } else { "running" });
+    let _ = std::fs::write(d.join("state"), if paused { "paused" } else { "running" });
 }
 
 type Egl = egl::Instance<egl::Static>;
@@ -97,22 +98,26 @@ struct Screen {
     frame_ok: bool,
     wl_egl: Option<wayland_egl::WlEglSurface>,
     egl_surface: Option<egl::Surface>,
-    /// buffer size in pixels (w, h times scale); picks the screen's `Group`
+    /// buffer size in pixels (w, h times scale)
     size: (u32, u32),
+    /// its scene in `App::worlds`
+    world: Option<usize>,
     frames: u32,
 }
 
-/// One simulated + drawn scene per distinct output size. Outputs of the same
-/// size show the same frame: it is drawn once on the first of them, then blitted
-/// from that surface's back buffer straight into the others' (no second
-/// tessellation, flush or upload, no extra copy buffer).
-struct Group {
-    size: (u32, u32),
-    world: api::World,
+impl Screen {
+    /// ask for the next frame callback and show the drawn buffer (`es` must be current)
+    fn present(&mut self, gl: &Gl, es: egl::Surface, qh: &QueueHandle<App>) {
+        self.frame_ok = false;
+        let surf = self.layer.wl_surface();
+        surf.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surf.clone()));
+        let _ = gl.egl.swap_buffers(gl.display, es);
+        self.frames += 1;
+    }
 }
 
 /// Copy the current read surface's back buffer to the current draw surface
-/// (`eglMakeCurrent(draw = other output, read = drawn output)`).
+/// (`eglMakeCurrent(draw = other monitor, read = drawn monitor)`).
 unsafe fn blit_screen(g: &glow::Context, (w, h): (u32, u32)) {
     use glow::HasContext;
     let (w, h) = (w as i32, h as i32);
@@ -133,9 +138,12 @@ struct App {
     screens: Vec<Screen>,
     /// one femtovg canvas (renderer, shaders, images) shared by all outputs
     canvas: Option<Canvas<OpenGl>>,
-    /// raw GL for the output-to-output blits
+    /// raw GL for backgrounds with their own shaders
     glc: Option<glow::Context>,
-    groups: Vec<Group>,
+    /// One scene per monitor, each with its own random numbers (`set_screen`). Kept when the
+    /// monitor goes: the next one to appear takes it over, images and all.
+    /// `--same`: one scene per size, drawn once and copied to the other monitors.
+    worlds: Vec<api::World>,
     cfg: Config,
     exit: bool,
     /// usage readout: seconds summed over outputs since the last write
@@ -156,6 +164,8 @@ pub struct Config {
     /// hold the scene at this time of day (checks, screenshots)
     pub hour: Option<f32>,
     pub off: Vec<String>,
+    /// the same scene on every monitor
+    pub same: bool,
     /// show in a normal window instead of on the desktop (no tray, no state files)
     pub window: bool,
     /// offscreen render: (png path, seconds, width, height, saved size)
@@ -165,7 +175,7 @@ pub struct Config {
 }
 
 fn parse_args() -> Config {
-    let mut c = Config { preset: backgrounds::DEFAULT.into(), fps: 30.0, speed: 1.0, hour: None, off: vec![], window: false, shot: None, bench: None };
+    let mut c = Config { preset: backgrounds::DEFAULT.into(), fps: 30.0, speed: 1.0, hour: None, off: vec![], same: false, window: false, shot: None, bench: None };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut it = args.into_iter();
     let wh = |s: Option<String>| -> Option<(u32, u32)> {
@@ -183,6 +193,9 @@ fn parse_args() -> Config {
             "--fps" => c.fps = it.next().and_then(|v| v.parse().ok()).unwrap_or(c.fps),
             "--speed" => c.speed = it.next().and_then(|v| v.parse().ok()).unwrap_or(c.speed),
             "--hour" => c.hour = it.next().and_then(|v| v.parse::<f32>().ok()).filter(|h| (0.0..24.0).contains(h)),
+            // look like monitor N (0 = the first)
+            "--screen" => api::util::set_screen(it.next().and_then(|v| v.parse().ok()).unwrap_or(0)),
+            "--same" => c.same = true,
             "--window" => c.window = true,
             "--off" => {
                 c.off = it.next().unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect()
@@ -260,7 +273,7 @@ impl App {
         layer.commit();
         self.screens.push(Screen {
             output: Some(output), layer: Surf::Layer(layer), w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
-            wl_egl: None, egl_surface: None, size: (0, 0), frames: 0,
+            wl_egl: None, egl_surface: None, size: (0, 0), world: None, frames: 0,
         });
     }
 
@@ -272,7 +285,7 @@ impl App {
         win.commit();
         self.screens.push(Screen {
             output: None, layer: Surf::Window(win), w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
-            wl_egl: None, egl_surface: None, size: (0, 0), frames: 0,
+            wl_egl: None, egl_surface: None, size: (0, 0), world: None, frames: 0,
         });
     }
 
@@ -320,20 +333,25 @@ impl App {
         }
         let (old, new) = (s.size, (bw as u32, bh as u32));
         s.size = new;
-        if old == new || self.groups.iter().any(|g| g.size == new) {
+        if old == new {
             return;
         }
-        // reuse a group nobody shows any more (its images are freed on resize), else a new one
-        let used = |sz: (u32, u32)| self.screens.iter().any(|s| s.size == sz);
-        match self.groups.iter_mut().find(|g| !used(g.size)) {
-            Some(g) => {
-                g.size = new;
-                g.world.resize(bw as f32, bh as f32);
+        if self.cfg.same {
+            s.world = None; // others may still show it at the old size
+        }
+        let twin = self.screens.iter().find(|s| self.cfg.same && s.size == new && s.world.is_some());
+        if let Some(k) = twin.map(|s| s.world) {
+            self.screens[i].world = k;
+            return;
+        }
+        let k = self.screens[i].world.unwrap_or_else(|| (0..).find(|k| self.screens.iter().all(|s| s.world != Some(*k))).unwrap());
+        self.screens[i].world = Some(k);
+        match self.worlds.get_mut(k) {
+            Some(w) => w.resize(bw as f32, bh as f32),
+            None => {
+                api::util::set_screen(if self.cfg.same { 0 } else { k as u32 });
+                self.worlds.push(backgrounds::make_world(&self.cfg.preset, &self.cfg, bw as f32, bh as f32));
             }
-            None => self.groups.push(Group {
-                size: new,
-                world: backgrounds::make_world(&self.cfg.preset, &self.cfg, bw as f32, bh as f32),
-            }),
         }
     }
 
@@ -346,61 +364,44 @@ impl App {
         let gl = &self.gl;
         let (Some(canvas), Some(glc)) = (self.canvas.as_mut(), self.glc.as_ref()) else { return };
         let mut drew = false;
-        for g in self.groups.iter_mut() {
-            let size = g.size;
-            if !self.screens.iter().any(|s| s.size == size) {
-                continue; // nobody shows this size: idle
+        for (k, world) in self.worlds.iter_mut().enumerate() {
+            let mut shown = self.screens.iter_mut().filter(|s| s.world == Some(k)).peekable();
+            if shown.peek().is_none() {
+                continue; // its monitor is gone
             }
             // still step when hidden, so a re-shown screen is current
-            let t0 = Instant::now();
-            g.world.step(dt);
-            self.u_step += t0.elapsed().as_secs_f64();
-            let mut ready: Vec<&mut Screen> = self
-                .screens
-                .iter_mut()
-                .filter(|s| s.size == size && s.configured && s.frame_ok && s.egl_surface.is_some())
-                .collect();
-            // draw on the first output that takes the context
-            let Some(k0) = ready.iter().position(|s| {
-                let es = s.egl_surface.unwrap();
-                gl.egl.make_current(gl.display, Some(es), Some(es), Some(gl.context)).is_ok()
-            }) else {
-                continue;
-            };
-            let src = ready[k0].egl_surface.unwrap();
-            canvas.set_size(size.0, size.1, 1.0);
-            g.world.draw(canvas, glc);
             let t = Instant::now();
-            canvas.flush();
-            self.u_flush += t.elapsed().as_secs_f64();
-            // the others: blit from the drawn back buffer before it is swapped away
-            for s in ready[k0 + 1..].iter_mut() {
-                let es = s.egl_surface.unwrap();
-                let t3 = Instant::now();
-                if gl.egl.make_current(gl.display, Some(es), Some(src), Some(gl.context)).is_err() {
+            world.step(dt);
+            self.u_step += t.elapsed().as_secs_f64();
+            // drawn on the first monitor, which is shown last: the others copy its back buffer
+            let mut first: Option<(&mut Screen, egl::Surface)> = None;
+            for s in shown.filter(|s| s.configured && s.frame_ok) {
+                let Some(es) = s.egl_surface else { continue };
+                let t = Instant::now();
+                let read = first.as_ref().map_or(es, |f| f.1);
+                if gl.egl.make_current(gl.display, Some(es), Some(read), Some(gl.context)).is_err() {
                     continue;
                 }
-                unsafe { blit_screen(glc, size) };
-                s.frame_ok = false;
-                let surf = s.layer.wl_surface();
-                surf.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surf.clone()));
-                let _ = gl.egl.swap_buffers(gl.display, es);
-                // the copy to a further output is counted as its swap (present cost)
-                self.u_swap += t3.elapsed().as_secs_f64();
-                s.frames += 1;
+                if first.is_some() {
+                    unsafe { blit_screen(glc, s.size) };
+                    s.present(gl, es, qh);
+                    self.u_swap += t.elapsed().as_secs_f64();
+                    continue;
+                }
+                canvas.set_size(s.size.0, s.size.1, 1.0);
+                world.draw(canvas, glc);
+                let t = Instant::now();
+                canvas.flush();
+                self.u_flush += t.elapsed().as_secs_f64();
+                first = Some((s, es));
             }
-            let t4 = Instant::now();
-            if k0 + 1 < ready.len() {
-                let _ = gl.egl.make_current(gl.display, Some(src), Some(src), Some(gl.context));
+            if let Some((s, es)) = first {
+                let t = Instant::now();
+                let _ = gl.egl.make_current(gl.display, Some(es), Some(es), Some(gl.context));
+                s.present(gl, es, qh);
+                self.u_swap += t.elapsed().as_secs_f64();
+                drew = true;
             }
-            let s = &mut ready[k0];
-            s.frame_ok = false;
-            let surf = s.layer.wl_surface();
-            surf.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surf.clone()));
-            let _ = gl.egl.swap_buffers(gl.display, src);
-            self.u_swap += t4.elapsed().as_secs_f64();
-            s.frames += 1;
-            drew = true;
         }
         if drew {
             self.u_ticks += 1;
@@ -415,8 +416,8 @@ impl App {
     fn write_usage(&mut self, fps: &[f32]) {
         let n = self.u_ticks.max(1) as f64 / 1000.0;
         let mut parts: Vec<(&'static str, f64)> = vec![];
-        for g in self.groups.iter_mut() {
-            for (name, v) in g.world.take_prof() {
+        for w in self.worlds.iter_mut() {
+            for (name, v) in w.take_prof() {
                 match parts.iter_mut().find(|(n2, _)| *n2 == name) {
                     Some(e) => e.1 += v,
                     None => parts.push((name, v)),
@@ -441,11 +442,11 @@ impl App {
             .map(|s| s.output.as_ref().and_then(|o| self.output_state.info(o)).and_then(|i| i.name).unwrap_or_else(|| "?".into()))
             .collect();
         out += &format!("outputs {}\n", names.join("/"));
-        let d = format!("{}/dynb", std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into()));
+        let d = shared::runtime_dir();
         let _ = std::fs::create_dir_all(&d);
-        let tmp = format!("{d}/usage.tmp");
+        let tmp = d.join("usage.tmp");
         if std::fs::write(&tmp, out).is_ok() {
-            let _ = std::fs::rename(&tmp, format!("{d}/usage"));
+            let _ = std::fs::rename(&tmp, d.join("usage"));
         }
         self.u_step = 0.0;
         self.u_flush = 0.0;
@@ -492,10 +493,7 @@ impl OutputHandler for App {
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         if let Some(i) = self.screens.iter().position(|s| matches!(&s.layer, Surf::Layer(l) if l == layer)) {
-            self.drop_screen(i);
-        }
-        if self.screens.is_empty() {
-            self.exit = true;
+            self.drop_screen(i); // the last one gone: wait for a monitor to come back
         }
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, cfg: LayerSurfaceConfigure, _: u32) {
@@ -533,17 +531,29 @@ impl ProvidesRegistryState for App {
 delegate_registry!(App);
 smithay_client_toolkit::delegate_dispatch2!(App);
 
+/// Write what the canvas shows as a PNG of size `save`.
+fn save_png(canvas: &mut Canvas<OpenGl>, save: (u32, u32), path: &str) {
+    let img = canvas.screenshot().expect("screenshot");
+    let (buf, iw, ih) = img.into_contiguous_buf();
+    let mut bytes = Vec::with_capacity(iw * ih * 4);
+    for p in buf.iter() {
+        bytes.extend_from_slice(&[p.r, p.g, p.b, 255]);
+    }
+    let (bytes, iw, ih, color) = report::fit(bytes, iw, ih, save);
+    let f = std::fs::File::create(path).expect("png file");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), iw as u32, ih as u32);
+    enc.set_color(color);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&bytes).unwrap();
+}
+
 /// Offscreen render for checks: step SECS at 30 Hz, draw, save PNG, print timing.
 fn shot(cfg: &Config) {
     let (path, secs, w, h, save) = cfg.shot.clone().unwrap();
-    // DYNB_OUTS=N: N same-size outputs as live (draw once, copy to the rest); the PNG is the last one
-    let outs: usize = std::env::var("DYNB_OUTS").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
     let prof = std::env::var("DYNB_PROF").ok();
     let breakdown = prof.as_deref() == Some("2");
-    let mut off = bench::Offscreen::new(w, h, outs, breakdown);
-    let (egl, display, ctx, surfs) = (off.egl, off.display, off.ctx, off.surfs);
-    let (surf, canvas, glc) = (surfs[0], &mut off.canvas, &off.glc);
-    let mut present_s = 0.0;
+    let mut off = bench::Offscreen::new(w, h, breakdown);
+    let (canvas, glc) = (&mut off.canvas, &off.glc);
     let mut world = backgrounds::make_world(&cfg.preset, cfg, w as f32, h as f32);
     let dt = 1.0 / 30.0;
     let steps = (secs / dt) as usize;
@@ -554,59 +564,23 @@ fn shot(cfg: &Config) {
     let sim_ms = t0.elapsed().as_secs_f64() * 1000.0 / steps.max(1) as f64;
     if prof.is_some() {
         bench::print_prof(&mut world, canvas, glc, dt * cfg.speed, breakdown);
-        let g = report::gl_strings(&egl);
+        let g = report::gl_strings(&off.egl);
         eprintln!("GPU {} | {}", g.0, g.1);
     }
     let t1 = Instant::now();
     let n = 30;
     for _ in 0..n {
-        if outs > 1 {
-            egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
-            canvas.set_size(w, h, 1.0);
-        }
         world.draw(canvas, glc);
         canvas.flush();
-        if outs > 1 {
-            // as live: blit the drawn back buffer into the others, then swap it
-            let tp = Instant::now();
-            for &o in &surfs[1..] {
-                egl.make_current(display, Some(o), Some(surf), Some(ctx)).unwrap();
-                unsafe { blit_screen(glc, (w, h)) };
-                let _ = egl.swap_buffers(display, o);
-            }
-            egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
-            let _ = egl.swap_buffers(display, surf);
-            present_s += tp.elapsed().as_secs_f64();
-        }
-    }
-    if prof.is_some() && outs > 1 {
-        eprintln!("PROF copy       {:.3} ms ({outs} outputs, copy + switch)", present_s * 1000.0 / n as f64);
-    }
-    if outs > 1 {
-        // the PNG is the last output: checks the copy
-        let o = surfs[outs - 1];
-        egl.make_current(display, Some(o), Some(o), Some(ctx)).unwrap();
     }
     let mut px = [0u8; 4];
     unsafe {
-        let g = glow::Context::from_loader_function(|n| egl.get_proc_address(n).map_or(std::ptr::null(), |p| p as *const c_void));
         use glow::HasContext;
-        g.finish();
-        g.read_pixels(0, 0, 1, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
+        glc.finish();
+        glc.read_pixels(0, 0, 1, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
     }
     let draw_ms = t1.elapsed().as_secs_f64() * 1000.0 / n as f64;
-    let img = canvas.screenshot().expect("screenshot");
-    let (buf, iw, ih) = img.into_contiguous_buf();
-    let mut bytes = Vec::with_capacity(iw * ih * 4);
-    for p in buf.iter() {
-        bytes.extend_from_slice(&[p.r, p.g, p.b, 255]);
-    }
-    let (bytes, iw, ih, color) = report::fit(bytes, iw, ih, save);
-    let f = std::fs::File::create(&path).expect("png file");
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), iw as u32, ih as u32);
-    enc.set_color(color);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header().unwrap().write_image_data(&bytes).unwrap();
+    save_png(canvas, save, &path);
     println!("SHOT {path} simMs={sim_ms:.3} drawMs={draw_ms:.2}");
     // DYNB_SEQ=FRAMES,STEPS: then save FRAMES more frames, STEPS sim ticks apart,
     // as <path>.000.png ... (for README GIFs via ffmpeg)
@@ -620,19 +594,7 @@ fn shot(cfg: &Config) {
             }
             world.draw(canvas, glc);
             canvas.flush();
-            let img = canvas.screenshot().expect("screenshot");
-            let (buf, iw, ih) = img.into_contiguous_buf();
-            let mut bytes = Vec::with_capacity(iw * ih * 4);
-            for p in buf.iter() {
-                bytes.extend_from_slice(&[p.r, p.g, p.b, 255]);
-            }
-            let (bytes, iw, ih, color) = report::fit(bytes, iw, ih, save);
-            let fp = format!("{path}.{i:03}.png");
-            let f = std::fs::File::create(&fp).expect("png file");
-            let mut enc = png::Encoder::new(std::io::BufWriter::new(f), iw as u32, ih as u32);
-            enc.set_color(color);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().unwrap().write_image_data(&bytes).unwrap();
+            save_png(canvas, save, &format!("{path}.{i:03}.png"));
         }
         println!("SEQ {nf} frames");
     }
@@ -671,7 +633,7 @@ fn main() {
         screens: vec![],
         canvas: None,
         glc: None,
-        groups: vec![],
+        worlds: vec![],
         cfg: cfg.clone(),
         exit: false,
         u_step: 0.0,

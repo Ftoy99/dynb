@@ -349,6 +349,7 @@ impl Meteor {
         Meteor { rng: Rng::new(0x5EED), next: 39.55, t0: -10.0, x: 0.0, y: 0.0, ang: 0.0, len: 0.0 }
     }
     pub fn step(&mut self, t: f32) {
+        self.next = self.next.min(t + 130.0); // `t` starts over every 4 h
         if t >= self.next {
             let r = &mut self.rng;
             self.t0 = self.next;

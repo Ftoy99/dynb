@@ -1,16 +1,27 @@
 //! Shared helpers for scene parts: RNG (same mulberry32 as sim.js), colours,
-//! soft puffs, cached layers.
+//! cached layers.
 
 use femtovg::{renderer::OpenGl, Canvas, Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
 
 pub type Cv = Canvas<OpenGl>;
 
 /// mulberry32, bit-identical to `makeRng` in sim.js. `next()` = r() in JS.
+/// Same seed, same numbers, but each monitor gets its own variation.
 #[derive(Clone)]
 pub struct Rng(u32);
+thread_local!(pub(super) static SCREEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+/// Which monitor the scene made next is for (0 = the first: seeds as written).
+pub fn set_screen(n: u32) {
+    SCREEN.set(n);
+}
+impl Default for Rng {
+    fn default() -> Self {
+        Rng::new(1)
+    }
+}
 impl Rng {
     pub fn new(seed: u32) -> Self {
-        Rng(if seed == 0 { 1 } else { seed })
+        Rng((seed ^ SCREEN.get().wrapping_mul(0x9E37_79B9)).max(1))
     }
     /// uniform in [0, 1). The largest f64 values round up to 1.0 as f32, which would put
     /// `(next() * len) as usize` one past the end.
@@ -77,18 +88,6 @@ pub fn line(c: &mut Cv, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Col
     p.line_to(x1, y1);
     c.stroke_path(&p, &Paint::color(col).with_line_width(width));
 }
-/// soft round puff (smoke, steam, glow): radial gradient to transparent
-pub fn puff(c: &mut Cv, x: f32, y: f32, r: f32, col: Color) {
-    if r <= 0.0 || col.a <= 0.001 {
-        return;
-    }
-    let mut edge = col;
-    edge.a = 0.0;
-    let mut p = Path::new();
-    p.circle(x, y, r);
-    c.fill_path(&p, &Paint::radial_gradient(x, y, 0.0, r, col, edge));
-}
-
 /// A layer painted once into an offscreen image and then blitted each frame.
 /// Call `invalidate()` on resize; `draw()` repaints via `paint` only when stale.
 #[derive(Default)]

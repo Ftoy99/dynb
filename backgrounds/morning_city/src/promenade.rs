@@ -677,7 +677,7 @@ impl Part for Promenade {
         // vend flash needs crowd "vend" events (not exposed by people::People)
         self.vend_flash = (self.vend_flash - dt * 1.2).max(0.0);
         self.vend_level = self.vend_flick.step(dt);
-        self.flag_t += dt * (0.3 + 0.7 * env.wind);
+        self.flag_t = (self.flag_t + dt * (0.3 + 0.7 * env.wind)) % std::f32::consts::TAU;
         for l in self.lamps.iter_mut() {
             l.level = l.flick.step(dt);
             let lv = l.level.clamp(0.0, 1.0);

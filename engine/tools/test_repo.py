@@ -4,7 +4,7 @@ import json, pathlib, re, subprocess, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ALLOWED = [re.compile(p) for p in (
     r"[A-Z]+(\.md)?", r"\.gitignore", r"\.mcp\.json", r"\.claude/settings\.json", r"\.github/workflows/\w+\.yml",
-    r"docs/media/\w+\.(png|gif)",
+    r"docs/media/\w+\.(png|gif|webp)",
     r"backgrounds/(README\.md|index\.json)",
     r"backgrounds/\w+/(manifest\.json|preview\.png)", r"backgrounds/\w+/src/(\w+/)?\w+\.(rs|frag|vert|glsl)",
     r"backgrounds/\w+/assets/\w+\.png",
@@ -16,7 +16,7 @@ ALLOWED = [re.compile(p) for p in (
 
 
 def limit_kb(path):
-    if path.endswith(".gif"):
+    if path.endswith((".gif", ".webp")):
         return 1800
     if path.endswith("preview.png"):
         return 190

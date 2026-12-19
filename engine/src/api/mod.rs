@@ -12,6 +12,9 @@ use util::{Cv, Rng};
 /// Length of a scene day and year in seconds: every season has one day and night.
 pub const DAY: f32 = 240.0;
 pub const YEAR: f32 = 960.0;
+/// `Env::t` starts over after this many seconds of scene time (whole days and years). Below
+/// 2^14 s an f32 still resolves 1 ms; later, frames would step unevenly, then race and freeze.
+const WRAP: f64 = 14400.0;
 
 /// Shared per-frame state. Positions are usually fractions of width/height;
 /// `s` = height / 1440 is the pixel scale (design at 1440p, multiply sizes by `s`).
@@ -20,7 +23,7 @@ pub struct Env {
     pub w: f32,
     pub h: f32,
     pub s: f32,
-    /// scene time in seconds (already multiplied by speed)
+    /// scene time in seconds (already multiplied by speed); back to 0 once every 4 h
     pub t: f32,
     /// wind strength from the engine's wind model (about 0.16..0.45)
     pub wind: f32,
@@ -71,7 +74,8 @@ impl Wind {
     /// returns true when a gust starts
     fn step(&mut self, dt: f32) -> bool {
         let mut ev = false;
-        self.t += dt;
+        // both sines below repeat after TAU / 0.07 s
+        self.t = (self.t + dt) % (std::f32::consts::TAU / 0.07);
         self.next -= dt;
         if self.next <= 0.0 {
             self.target = 0.06 + self.rng.next() * 0.08;
@@ -92,6 +96,10 @@ impl Wind {
 
 pub struct World {
     env: Env,
+    /// monitor number, varies every `Rng` of the scene
+    screen: u32,
+    /// `env.t`, exact
+    clock: f64,
     /// `env.hour` stands still (`--hour`)
     hold: bool,
     wind: Wind,
@@ -103,12 +111,15 @@ pub struct World {
 
 impl World {
     /// Parts named in `--off a,b` are dropped. Clear colour `#2643a8`, wind seed 65.
+    /// Further monitors start later in the animation, so time-driven motion differs too;
+    /// time of day and year are the same on all of them.
     pub fn new(cfg: &Config, w: f32, h: f32, mut parts: Parts) -> Self {
         let on = |n: &str| !cfg.off.iter().any(|o| o == n);
         parts.retain(|(n, _)| on(n));
         let env = Env { w, h, s: h / 1440.0, t: 0.0, wind: 0.25, gust: false, hour: cfg.hour.unwrap_or(9.0), year: 0.0, roofs: vec![] };
         let n = parts.len();
-        let mut wd = World { env, hold: cfg.hour.is_some(), wind: Wind::new(65), clear: femtovg::Color::hex("#2643a8"), parts, prof: vec![0.0; n] };
+        let screen = util::SCREEN.get();
+        let mut wd = World { env, screen, clock: screen as f64 * 1000.0 % WRAP, hold: cfg.hour.is_some(), wind: Wind::new(65), clear: femtovg::Color::hex("#2643a8"), parts, prof: vec![0.0; n] };
         wd.resize(w, h);
         wd
     }
@@ -133,6 +144,7 @@ impl World {
         v
     }
     pub fn resize(&mut self, w: f32, h: f32) {
+        util::set_screen(self.screen);
         self.env.w = w;
         self.env.h = h;
         self.env.s = h / 1440.0;
@@ -145,8 +157,10 @@ impl World {
     }
     /// `step`, calling `after(part index)` once each part is stepped (profiling)
     pub fn step_with(&mut self, dt: f32, mut after: impl FnMut(usize)) {
+        util::set_screen(self.screen);
         let dt = dt.min(0.1);
-        self.env.t += dt;
+        self.clock = (self.clock + dt as f64) % WRAP;
+        self.env.t = self.clock as f32;
         if !self.hold {
             self.env.hour = (self.env.hour + dt * 24.0 / DAY) % 24.0;
         }
@@ -181,6 +195,7 @@ impl World {
     }
     /// `draw`, calling `after(canvas, part index)` once each part is drawn (profiling)
     pub fn draw_with(&mut self, c: &mut Cv, g: &gl::Context, after: &mut dyn FnMut(&mut Cv, usize)) {
+        util::set_screen(self.screen);
         let (w, h) = (c.width(), c.height());
         let t0 = std::time::Instant::now();
         if !self.draw_backdrop(g) {
@@ -197,5 +212,42 @@ impl World {
             self.prof[i] += t0.elapsed().as_secs_f64();
             after(c, i);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_keeps_its_speed_for_days() {
+        let cfg = Config { preset: String::new(), fps: 60.0, speed: 1.0, hour: None, off: vec![], same: false, window: false, shot: None, bench: None };
+        let mut w = World::new(&cfg, 16.0, 9.0, vec![]);
+        // even steps at 120 fps right before the clock starts over
+        w.clock = WRAP - 2.0;
+        w.step(1.0 / 120.0);
+        for _ in 0..100 {
+            let t = w.env.t;
+            w.step(1.0 / 120.0);
+            assert!((w.env.t - t - 1.0 / 120.0).abs() < 0.001, "{}", w.env.t - t);
+        }
+        w.clock = WRAP - 1.0;
+        let run = |w: &mut World| (0..60).for_each(|_| w.step(1.0 / 60.0));
+        run(&mut w);
+        let t = w.env.t;
+        run(&mut w);
+        assert!(t < 0.01 || t > WRAP as f32 - 0.01, "{t}");
+        assert!((w.env.t - 1.0).abs() < 0.02, "{}", w.env.t);
+    }
+
+    #[test]
+    fn every_monitor_gets_its_own_numbers() {
+        let first = |n| {
+            util::set_screen(n);
+            util::Rng::new(5).next()
+        };
+        let a = [first(0), first(1), first(2)];
+        assert_eq!(a[0], first(0));
+        assert!(a[0] != a[1] && a[1] != a[2] && a[0] != a[2], "{a:?}");
     }
 }

@@ -32,7 +32,17 @@ jobs:
 
       - name: Build
         working-directory: engine
-        run: cargo build --locked
+        run: cargo build --locked --workspace
+
+      - name: Tests
+        working-directory: engine
+        run: cargo test --locked --workspace
+
+      - name: Template for new backgrounds compiles
+        run: |
+          cp -r engine/template backgrounds/ci_template
+          (cd engine && cargo build --locked)
+          rm -r backgrounds/ci_template
 
       - name: Shell syntax
         run: bash -n engine/hyprland/run.sh engine/hyprland/ctl.sh

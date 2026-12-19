@@ -13,8 +13,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../src/shared.rs"]
+mod shared;
+
 use eframe::egui::{self, Color32, RichText, Vec2};
 use serde::Deserialize;
+use shared::*;
 
 const RAW: &str = "https://raw.githubusercontent.com/Ftoy99/dynb/";
 const LATEST: &str = "https://api.github.com/repos/Ftoy99/dynb/releases/latest";
@@ -39,6 +43,9 @@ struct Preset {
     author: String,
     #[serde(default)]
     version: String,
+    /// oldest DynB release that can run it
+    #[serde(default)]
+    min_dynb: String,
     #[serde(default)]
     default: bool,
     /// not in the catalogue: a folder only in the local repo
@@ -52,80 +59,15 @@ struct Index {
     backgrounds: Vec<Preset>,
 }
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default())
-}
-
-fn runtime_dir() -> PathBuf {
-    PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into())).join("dynb")
-}
-
-/// `$DYNB_REPO`, else engine/target/release/dynb-store -> repo root, else ~/dynb.
-fn repo_dir() -> PathBuf {
-    if let Some(r) = std::env::var_os("DYNB_REPO") {
-        return r.into();
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(r) = exe.ancestors().nth(4)
-            && r.join("engine/hyprland/ctl.sh").exists() {
-                return r.to_path_buf();
-            }
-    home().join("dynb")
-}
-
-// ---- settings (~/.config/dynb/settings, KEY=value, shared with ctl.sh/run.sh/tray) ----
-
-fn settings_path() -> PathBuf {
-    home().join(".config/dynb/settings")
-}
-
-fn get_setting(key: &str) -> Option<String> {
-    let s = std::fs::read_to_string(settings_path()).ok()?;
-    s.lines().rev().find_map(|l| l.strip_prefix(&format!("{key}=")).map(|v| v.trim().to_string()))
-}
-
-fn set_setting(key: &str, val: &str) {
-    let p = settings_path();
-    let old = std::fs::read_to_string(&p).unwrap_or_default();
-    let mut out = String::new();
-    let mut found = false;
-    for l in old.lines() {
-        if l.starts_with(&format!("{key}=")) {
-            out.push_str(&format!("{key}={val}\n"));
-            found = true;
-        } else {
-            out.push_str(l);
-            out.push('\n');
-        }
-    }
-    if !found {
-        out.push_str(&format!("{key}={val}\n"));
-    }
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(&p, out);
-}
-
 fn installed() -> Vec<String> {
     let mut v = vec![DEFAULT_PRESET.to_string()];
-    // package install (.system): every shipped background is installed
-    if repo_dir().join(".system").exists() {
-        if let Ok(rd) = std::fs::read_dir(repo_dir().join("backgrounds")) {
-            for e in rd.flatten() {
-                let id = e.file_name().to_string_lossy().to_string();
-                if e.path().join("manifest.json").is_file() && !v.contains(&id) {
-                    v.push(id);
-                }
-            }
-        }
-        return v;
-    }
-    for p in get_setting("PRESETS").unwrap_or_default().trim_matches(|c| c == '"' || c == '\'').split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()) {
-        let p = p.trim();
-        if !p.is_empty() && !v.iter().any(|x| x == p) {
-            v.push(p.to_string());
-        }
+    if is_system() {
+        // every shipped background is installed
+        v.extend(std::fs::read_dir(repo_dir().join("backgrounds")).into_iter().flatten().flatten()
+            .filter(|e| e.path().join("manifest.json").is_file())
+            .map(|e| e.file_name().to_string_lossy().to_string()));
+    } else {
+        v.extend(installed_setting());
     }
     v
 }
@@ -161,8 +103,10 @@ fn ctl_job(args: Vec<String>, slot: Arc<Mutex<Job>>, ctx: egui::Context) {
         let out = Command::new(ctl()).args(&args).stdin(Stdio::null()).output();
         let txt = match out {
             Ok(o) => {
-                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                if s.is_empty() { String::from_utf8_lossy(&o.stderr).trim().to_string() } else { s }
+                // progress goes to stdout, the reason of a failure to stderr
+                let (a, b) = if o.status.success() { (o.stdout, o.stderr) } else { (o.stderr, o.stdout) };
+                let s = String::from_utf8_lossy(&a).trim().to_string();
+                if s.is_empty() { String::from_utf8_lossy(&b).trim().to_string() } else { s }
             }
             Err(e) => format!("failed to run ctl.sh: {e}"),
         };
@@ -173,13 +117,15 @@ fn ctl_job(args: Vec<String>, slot: Arc<Mutex<Job>>, ctx: egui::Context) {
 
 // ---- catalogue fetch ----
 
+const MAX_BYTES: usize = 4 << 20;
+
 fn http_get(url: &str) -> Option<Vec<u8>> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
-        .into();
-    let mut r = agent.get(url).call().ok()?;
-    r.body_mut().with_config().limit(4 << 20).read_to_vec().ok()
+    let out = Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "--max-time", "8", "--max-filesize", &MAX_BYTES.to_string(), "--", url])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    (out.status.success() && out.stdout.len() <= MAX_BYTES).then_some(out.stdout)
 }
 
 struct Catalogue {
@@ -206,6 +152,12 @@ fn load_local_index() -> Vec<Preset> {
 
 fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Does it need a newer DynB than this one?
+fn too_new(min_dynb: &str, have: &str) -> bool {
+    let ver = |s: &str| s.split('.').map(|n| n.parse().unwrap_or(0)).collect::<Vec<u32>>();
+    ver(min_dynb) > ver(have)
 }
 
 /// Cache file name of a preview. The version is free text from the catalogue, so anything
@@ -291,14 +243,6 @@ fn fetch_catalogue() -> Catalogue {
 
 type Rows = Vec<(String, String, String)>;
 
-/// Display name: "landmarks" -> "Landmarks", "hover_cars" -> "Hover cars".
-fn cap(k: &str) -> String {
-    let k = k.replace('_', " ");
-    let mut c = k.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-}
-
-
 fn read_usage() -> Rows {
     let s = std::fs::read_to_string(runtime_dir().join("usage")).unwrap_or_default();
     let (mut top, mut parts, mut bottom) = (vec![], vec![], vec![]);
@@ -335,22 +279,12 @@ fn read_bench() -> Rows {
         .collect()
 }
 
-/// Newer release from the last check ("main" on the main channel), if any.
-fn update_available() -> Option<String> {
-    let s = std::fs::read_to_string(home().join(".cache/dynb/update")).ok()?;
-    let get = |k: &str| s.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
-    (get("ahead").parse::<u32>().unwrap_or(0) > 0 && !get("latest").is_empty()).then(|| get("latest"))
-}
-
-fn read_update_result() -> String {
-    let s = std::fs::read_to_string(home().join(".cache/dynb/update")).unwrap_or_default();
-    let get = |k: &str| s.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
-    let checked: u64 = get("checked").parse().unwrap_or(0);
-    if checked == 0 {
+/// The last update check in words.
+fn update_text(u: &Update) -> String {
+    if u.checked == 0 {
         return "never checked".into();
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let ago = now.saturating_sub(checked);
+    let ago = unix_now().saturating_sub(u.checked);
     let ago = if ago < 120 {
         format!("{ago} s ago")
     } else if ago < 7200 {
@@ -358,7 +292,7 @@ fn read_update_result() -> String {
     } else {
         format!("{} h ago", ago / 3600)
     };
-    format!("{} ({ago})", get("result"))
+    format!("{} ({ago})", u.result)
 }
 
 // ---- app ----
@@ -369,10 +303,12 @@ struct Store {
     installed: Vec<String>,
     current: String,
     auto_check: bool,
-    update_result: String,
+    same: bool,
+    update: Update,
     usage: Rows,
     bench: Rows,
     check_job: Arc<Mutex<Job>>,
+    monitors_job: Arc<Mutex<Job>>,
     bench_job: Arc<Mutex<Job>>,
     /// install/remove (ctl.sh: sparse checkout + rebuild, can take minutes)
     pkg_job: Arc<Mutex<Job>>,
@@ -410,7 +346,9 @@ impl Store {
             installed: installed(),
             current: get_setting("PRESET").unwrap_or_else(|| DEFAULT_PRESET.into()),
             auto_check: get_setting("UPDATE").as_deref() != Some("off"),
-            update_result: read_update_result(),
+            same: get_setting("MONITORS").as_deref() == Some("same"),
+            monitors_job: Arc::new(Mutex::new(Job::Idle)),
+            update: read_update(),
             usage: read_usage(),
             bench: read_bench(),
             check_job: Arc::new(Mutex::new(Job::Idle)),
@@ -482,15 +420,21 @@ impl Store {
                     }
                 });
                 let by = if p.author.is_empty() { String::new() } else { format!(" · {}", p.author) };
-                ui.label(RichText::new(format!("v{}{by}", p.version)).size(11.0).color(DIM));
+                let newer = too_new(&p.min_dynb, env!("CARGO_PKG_VERSION"));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("v{}{by}", p.version)).size(11.0).color(DIM));
+                    if !p.min_dynb.is_empty() {
+                        ui.label(RichText::new(format!("needs DynB {}+", p.min_dynb)).size(11.0).color(if newer { PINK } else { DIM }));
+                    }
+                });
                 ui.add_space(2.0);
                 ui.label(RichText::new(&p.description).size(12.5).color(TEXT));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_enabled_ui(!busy, |ui| {
                         if !is_inst
-                            && accent_button(ui, "Install", CYAN)
-                                .on_hover_text("downloads this background's folder and rebuilds")
+                            && accent_button(ui, if newer { "Update DynB + install" } else { "Install" }, CYAN)
+                                .on_hover_text("downloads this background and rebuilds; updates DynB first if needed")
                                 .clicked()
                         {
                             self.pkg(ui.ctx(), "install", p);
@@ -514,20 +458,28 @@ impl Store {
                 if ui.checkbox(&mut self.auto_check, "Auto-check for new releases").changed() {
                     set_setting("UPDATE", if self.auto_check { "engine" } else { "off" });
                 }
+                let mut each = !self.same;
+                if ui.checkbox(&mut each, "Different scene on each monitor").on_hover_text("off: one scene for all monitors, less CPU and memory").changed() {
+                    self.same = !each;
+                    ctl_job(vec!["monitors".into(), if each { "different" } else { "same" }.into()], self.monitors_job.clone(), ui.ctx().clone());
+                }
                 let job = self.check_job.lock().unwrap().clone();
                 let busy = matches!(job, Job::Running(_));
                 if ui.add_enabled(!busy, egui::Button::new("Check now")).clicked() {
                     ctl_job(vec!["check".into()], self.check_job.clone(), ui.ctx().clone());
                 }
-                if let Some(tag) = update_available()
-                    && accent_button(ui, &format!("Update available ({tag})"), PINK).clicked() {
-                        ctl_detached(&["update"]);
-                        self.note = format!("updating to {tag}: download, rebuild, restart (installed backgrounds unchanged)");
+                if self.update.ahead > 0 {
+                    let tag = self.update.latest.clone();
+                    let free = !matches!(*self.pkg_job.lock().unwrap(), Job::Running(_));
+                    if ui.add_enabled_ui(free, |ui| accent_button(ui, &format!("Update available ({tag})"), PINK)).inner.clicked() {
+                        self.pkg_what = format!("update to {tag}");
+                        ctl_job(vec!["update".into()], self.pkg_job.clone(), ui.ctx().clone());
                     }
+                }
                 let shown = match job {
                     Job::Running(_) => "checking…".to_string(),
                     Job::Done(r) => r,
-                    Job::Idle => self.update_result.clone(),
+                    Job::Idle => update_text(&self.update),
                 };
                 ui.label(RichText::new(format!("last check: {shown}")).size(12.0).color(DIM));
             });
@@ -613,7 +565,7 @@ impl eframe::App for Store {
         if self.last_poll.elapsed() >= Duration::from_secs(3) {
             self.last_poll = Instant::now();
             self.usage = read_usage();
-            self.update_result = read_update_result();
+            self.update = read_update();
             self.installed = installed();
             self.current = get_setting("PRESET").unwrap_or_else(|| DEFAULT_PRESET.into());
         }
@@ -647,6 +599,7 @@ impl eframe::App for Store {
         if let Some(t) = pkg_done {
             self.note = format!("{}: {}", self.pkg_what, t.lines().last().unwrap_or(""));
             self.installed = installed();
+            self.update = read_update();
             let (c, ctx2) = (self.cat.clone(), ctx.clone());
             std::thread::spawn(move || {
                 let r = fetch_catalogue();
@@ -685,7 +638,7 @@ impl eframe::App for Store {
             });
             ui.label(
                 RichText::new(
-                    "Morning City ships with the app. Only previews come from GitHub; Install downloads that one background and rebuilds. Engine updates never add backgrounds on their own.",
+                    "Install downloads that one background and rebuilds DynB, after updating DynB first if the background needs a newer version. Updates never add backgrounds on their own.",
                 )
                 .size(12.0)
                 .color(DIM),
@@ -725,6 +678,12 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::preview_file;
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        assert!(super::too_new("1.10.0", "1.9.0"));
+        assert!(!super::too_new("1.1.0", "1.1.0") && !super::too_new("", "1.0.0"));
+    }
 
     #[test]
     fn preview_file_stays_in_cache() {

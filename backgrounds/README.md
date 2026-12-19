@@ -6,11 +6,16 @@ default (`koi_pond`).
 
 ```
 backgrounds/<id>/
-  manifest.json   {id, name, description, author, version, default}
+  manifest.json   {id, name, description, author, version, min_dynb, default}
   preview.png     640x360, under 150 KB (store card)
   src/mod.rs      pub fn world(cfg, w, h) -> World; one file per part
   assets/         images etc.: include_bytes!("../assets/x.png") from src/
 ```
+
+`version` is the background's own version: raise it with every change (the store then
+fetches the new preview). `min_dynb` is the oldest DynB release that can run it: `ctl.sh new`
+fills in the current one. An older DynB skips the background instead of failing to build, and
+the store updates DynB first.
 
 `index.json` is the store catalogue (`ctl.sh index` rebuilds it from the manifests).
 
@@ -31,12 +36,13 @@ goes to GitHub.
 Pull requests with new backgrounds are welcome. Checklist:
 
 - [ ] Only `backgrounds/<id>/` and `backgrounds/index.json` changed.
-- [ ] `manifest.json` filled in (`name`, `description`, `author`, `version` `0.1.0` or higher, `default: false`).
+- [ ] `manifest.json` filled in (`name`, `description`, `author`, `version` `0.1.0` or higher, `min_dynb`, `default: false`).
 - [ ] `preview.png` from `ctl.sh thumb <id>`, 640x360, under 150 KB.
 - [ ] `ctl.sh bench <id>` under ~1.5 ms/frame at 2560x1440; table in the PR description.
 - [ ] Builds with no warnings (`cargo build --release` in `engine/`).
 - [ ] Original work: no assets from other games, films, brands or people; no network calls.
-- [ ] Deterministic: use `Rng` with a fixed seed, so screenshots and benchmarks repeat.
+- [ ] Deterministic: use `Rng` with a fixed seed, so screenshots and benchmarks repeat (each
+      further monitor gets its own variation; look at it with `dynb --screen 1 --shot ...`).
 
 ## API (`crate::api`)
 
@@ -55,7 +61,7 @@ Pull requests with new backgrounds are welcome. Checklist:
   `year` (0..1 from the start of spring, 960 s; both optional, they only tick),
   `roofs` (free anchor list a part can publish for later parts).
 - `util`: `Rng` (seeded, deterministic), `clamp`, `lerp`, `ease`, colours `hexa`,
-  `rgba`, `hsla`; shapes `fill_rect`, `fill_circle`, `line`, `puff`;
+  `rgba`, `hsla`; shapes `fill_rect`, `fill_circle`, `line`;
   `Cache` (paint once, blit each frame), `bake_radial` + `blit_baked` (soft sprite),
   `Xf` + `append_xf` (many same-paint shapes in one path).
 - `kit` (speed kit, docs in `engine/src/api/kit.rs`): `BoxCache` (Cache for a
@@ -77,8 +83,8 @@ a static `Cache` layer + one batched sprite layer.
   quad per item and call `Atlas::draw` once per tint. 100 sprites = 1 draw.
 - Fades and blinks: bake alpha levels (`alloc_levels`, pick with `level()`),
   do not build a new paint per item.
-- No per-frame paths with many points, no per-frame gradients (`puff`,
-  `radial_gradient`): bake them (`paint_puff`, `bake_radial`).
+- No per-frame paths with many points, no per-frame gradients (`radial_gradient`): bake
+  them (`paint_puff`, `bake_radial`).
 - Trust the numbers, not the guess: see Benchmarking. A part over ~0.05 ms is worth
   a look; compare before/after shots. `DYNB_PROF=2 dynb --preset <id> --shot x.png 40
   2560x1440` prints every GL counter per part.

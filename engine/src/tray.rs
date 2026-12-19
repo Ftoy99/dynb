@@ -16,6 +16,8 @@ use ksni::{
     Icon, MenuItem, ToolTip,
 };
 
+use crate::shared::*;
+
 pub const FPS_CHOICES: [u32; 3] = [120, 60, 30];
 /// Engine update check interval (git fetch only).
 const CHECK_EVERY_SECS: u64 = 6 * 3600;
@@ -45,62 +47,22 @@ pub struct Shared {
     pub preset: Mutex<String>,
 }
 
-pub fn settings_path() -> std::path::PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    std::path::PathBuf::from(home).join(".config/dynb/settings")
-}
-
-pub fn get_setting(key: &str) -> Option<String> {
-    let s = std::fs::read_to_string(settings_path()).ok()?;
-    s.lines().rev().find_map(|l| l.strip_prefix(&format!("{key}=")).map(|v| v.trim().to_string()))
-}
-
 /// Backgrounds for the Preset menu: (id, label). Compiled-in ones that are the
 /// default, installed (settings `PRESETS=a,b`) or local-only (not in the
 /// catalogue `backgrounds/index.json`). Default first.
 pub fn installed_presets() -> Vec<(String, String)> {
-    let installed = get_setting("PRESETS").unwrap_or_default();
-    let cur = get_setting("PRESET").unwrap_or_default();
-    let cur = cur.trim_matches(|c| c == '"' || c == '\'');
-    // tolerate quotes and space- or comma-separated lists
-    let mut installed: Vec<&str> =
-        installed.trim_matches(|c| c == '"' || c == '\'').split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()).collect();
-    installed.push(cur);
+    let mut installed = installed_setting();
+    installed.extend(get_setting("PRESET"));
     let index = std::fs::read_to_string(repo_dir().join("backgrounds/index.json")).unwrap_or_default();
     let mut v = vec![];
     for &(id, name, _) in crate::backgrounds::ALL {
         let local = !index.contains(&format!("\"{id}\""));
-        // package install (.system): every built-in background is installed
-        let sys = repo_dir().join(".system").exists();
-        if sys || id == crate::backgrounds::DEFAULT || installed.contains(&id) || local {
+        if is_system() || id == crate::backgrounds::DEFAULT || installed.iter().any(|p| p == id) || local {
             let label = if local { format!("{name} (local)") } else { name.to_string() };
             v.push((id.to_string(), label));
         }
     }
     v
-}
-
-fn home() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
-}
-
-fn runtime_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into())).join("dynb")
-}
-
-/// Last update check written by `ctl.sh check`: (checked epoch, newer available
-/// (release: 1, main channel: commits), latest tag or "main").
-fn read_update_cache() -> (u64, u32, String) {
-    let s = std::fs::read_to_string(home().join(".cache/dynb/update")).unwrap_or_default();
-    let get = |k: &str| s.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
-    (get("checked").parse().unwrap_or(0), get("ahead").parse().unwrap_or(0), get("latest"))
-}
-
-/// Display name: "landmarks" -> "Landmarks", "hover_cars" -> "Hover cars".
-fn cap(k: &str) -> String {
-    let k = k.replace('_', " ");
-    let mut c = k.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 /// Usage submenu lines from the render loop's `usage` file (total first, flush/step last).
@@ -132,44 +94,6 @@ fn read_last_bench() -> String {
         .ok()
         .and_then(|s| s.lines().last().map(|l| l.to_string()))
         .unwrap_or_else(|| "no benchmark yet".into())
-}
-
-/// Same KEY=value format ctl.sh/run.sh use.
-pub fn set_setting(key: &str, val: &str) {
-    let p = settings_path();
-    let old = std::fs::read_to_string(&p).unwrap_or_default();
-    let mut out = String::new();
-    let mut found = false;
-    for l in old.lines() {
-        if l.starts_with(&format!("{key}=")) {
-            out.push_str(&format!("{key}={val}\n"));
-            found = true;
-        } else {
-            out.push_str(l);
-            out.push('\n');
-        }
-    }
-    if !found {
-        out.push_str(&format!("{key}={val}\n"));
-    }
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(&p, out);
-}
-
-/// Where the dynb repo lives: `$DYNB_REPO` (set by run.sh), else
-/// engine/target/release/dynb -> repo root, else ~/dynb.
-fn repo_dir() -> std::path::PathBuf {
-    if let Some(r) = std::env::var_os("DYNB_REPO") {
-        return r.into();
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(r) = exe.ancestors().nth(4)
-            && r.join("engine/hyprland/ctl.sh").exists() {
-                return r.to_path_buf();
-            }
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("dynb")
 }
 
 /// Run a shell snippet fully detached (survives this process being killed).
@@ -237,9 +161,9 @@ struct DynbTray {
     installed: Vec<(String, String)>,
     usage: Vec<String>,
     last_bench: String,
-    /// newer release found by the last check: (ahead, latest tag or "main")
-    update_ahead: (u32, String),
+    update: Update,
     auto_check: bool,
+    same: bool,
 }
 
 impl DynbTray {
@@ -275,9 +199,9 @@ impl DynbTray {
         self.installed = installed_presets();
         self.usage = read_usage();
         self.last_bench = read_last_bench();
-        let u = read_update_cache();
-        self.update_ahead = (u.1, u.2);
+        self.update = read_update();
         self.auto_check = get_setting("UPDATE").as_deref() != Some("off");
+        self.same = get_setting("MONITORS").as_deref() == Some("same");
     }
 }
 
@@ -385,6 +309,16 @@ impl ksni::Tray for DynbTray {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: "Different scene on each monitor".into(),
+                checked: !self.same,
+                activate: Box::new(|t: &mut Self| {
+                    t.same = !t.same;
+                    ctl_detached(if t.same { "monitors same" } else { "monitors different" });
+                }),
+                ..Default::default()
+            }
+            .into(),
             SubMenu { label: "Usage".into(), submenu: usage, ..Default::default() }.into(),
             StandardItem {
                 label: "Store…".into(),
@@ -419,15 +353,15 @@ impl ksni::Tray for DynbTray {
             }
             .into(),
         ];
-        if self.update_ahead.0 > 0 {
+        if self.update.ahead > 0 {
             let at = items.len() - 2;
             items.insert(
                 at,
                 StandardItem {
-                    label: if self.update_ahead.1 == "main" {
-                        format!("Update ({} new commits on main)", self.update_ahead.0)
+                    label: if self.update.latest == "main" {
+                        format!("Update ({} new commits on main)", self.update.ahead)
                     } else {
-                        format!("Update available ({})", self.update_ahead.1)
+                        format!("Update available ({})", self.update.latest)
                     },
                     activate: Box::new(|_: &mut Self| ctl_detached("update")),
                     ..Default::default()
@@ -465,8 +399,7 @@ fn maybe_check_updates(checking: &Arc<AtomicBool>) {
     if get_setting("UPDATE").as_deref() == Some("off") || checking.load(Relaxed) {
         return;
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if now.saturating_sub(read_update_cache().0) < CHECK_EVERY_SECS {
+    if unix_now().saturating_sub(read_update().checked) < CHECK_EVERY_SECS {
         return;
     }
     checking.store(true, Relaxed);
@@ -505,8 +438,9 @@ pub fn spawn(sh: Arc<Shared>) -> std::thread::Thread {
             installed: installed_presets(),
             usage: read_usage(),
             last_bench: read_last_bench(),
-            update_ahead: { let u = read_update_cache(); (u.1, u.2) },
+            update: read_update(),
             auto_check: get_setting("UPDATE").as_deref() != Some("off"),
+            same: get_setting("MONITORS").as_deref() == Some("same"),
         };
         let checking = Arc::new(AtomicBool::new(false));
         let handle = match tray.spawn() {

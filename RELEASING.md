@@ -15,7 +15,7 @@ To change the key, add the new public key as a second line in `RELEASE_KEYS`, sh
 
 ## Steps
 
-1. Bump `version` in `engine/Cargo.toml` (crate `dynb`) and `engine/store/Cargo.toml` (crate `dynb-store`) to the same `X.Y.Z`. Run `cargo build` in `engine/` so `Cargo.lock` follows.
+1. If not done yet on `main`, bump `version` in `engine/Cargo.toml` (crate `dynb`) and `engine/store/Cargo.toml` (crate `dynb-store`) to the same `X.Y.Z`. Run `cargo build` in `engine/` so `Cargo.lock` follows.
 2. In `CHANGELOG.md`, move the `[Unreleased]` items into a new `## [X.Y.Z] - YYYY-MM-DD` section and update the compare links at the bottom.
 3. Commit on `main`: `git commit -am "Release vX.Y.Z"`.
 4. Tag and push:

@@ -59,7 +59,6 @@ struct Group {
 pub struct Tree {
     base_x: f32,
     base_y: f32,
-    t: f32,
     gx: f32,
     flutter: f32,
     br: Vec<Branch>,
@@ -134,7 +133,6 @@ impl Tree {
         Tree {
             base_x,
             base_y,
-            t: 0.0,
             gx: 0.0,
             flutter: 0.0,
             ang: vec![0.0; n],
@@ -161,7 +159,6 @@ impl Tree {
 
     /// forward kinematics: angles in degrees from vertical, clockwise positive
     pub fn step(&mut self, env: &Env, dt: f32) {
-        self.t += dt;
         let n = self.br.len();
         if n == 0 {
             return;
@@ -173,7 +170,7 @@ impl Tree {
         let spd = 1.8 * (1.0 + 0.35 * self.flutter);
         for i in 0..n {
             let b = &self.br[i];
-            self.phs[i] += dt * b.fr * spd;
+            self.phs[i] = (self.phs[i] + dt * b.fr * spd) % std::f32::consts::TAU;
             let d = b.d as f32;
             let sway = (wind * 1.5 + self.gx * 3.0) * (d * 0.8 + 0.25)
                 + b.amp * (0.5 + wind + 0.9 * self.flutter) * self.phs[i].sin() * (0.4 + d * 0.55);

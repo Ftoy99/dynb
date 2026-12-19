@@ -4,5 +4,6 @@
   "description": "Pastel liquid marble: teal, mint, peach, pink and violet folds that slowly flow into each other under drifting, twinkling specks. Drawn by the GPU, almost no CPU.",
   "author": "Ftoy99",
   "version": "1.0.0",
+  "min_dynb": "1.1.0",
   "default": false
 }

@@ -14,7 +14,7 @@ pub fn gl_strings(egl: &Egl) -> (String, String) {
 
 /// `$XDG_RUNTIME_DIR/dynb/info`: what is running, for `ctl.sh bench` (KEY value lines).
 pub fn write_info(cfg: &Config, gpu: Option<&(String, String)>) {
-    let d = format!("{}/dynb", std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into()));
+    let d = crate::shared::runtime_dir();
     let _ = std::fs::create_dir_all(&d);
     let mut s = format!(
         "commit {}\nbackground {}\nbg_version {}\ntarget_fps {}\n",
@@ -26,7 +26,7 @@ pub fn write_info(cfg: &Config, gpu: Option<&(String, String)>) {
     if let Some((r, v)) = gpu {
         s += &format!("gl_renderer {r}\ngl_version {v}\n");
     }
-    let _ = std::fs::write(format!("{d}/info"), s);
+    let _ = std::fs::write(d.join("info"), s);
 }
 
 /// Box-filter RGBA `bytes` (iw x ih) down to `save` as RGB (small preview files);

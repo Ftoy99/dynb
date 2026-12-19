@@ -10,13 +10,25 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 - Opal background: pastel liquid marble with drifting specks, drawn by a GPU shader. The lightest one.
 - Engine: backgrounds can draw with their own GLES 3 shaders (`Part::backdrop`, `api::gl`).
 - Benchmark suite: `ctl.sh bench-all` measures every background offscreen (CPU and GPU time per part, worst frames, memory, start time), keeps a local history and writes an HTML report. `bench-baseline` and `bench-check` find regressions; `bench-report` and `bench-copy all` show the last results.
+- Every monitor shows its own variation of the background instead of the same picture. "Different scene on each monitor" in the tray or store (`ctl.sh monitors different|same`) turns this off, which also saves CPU and memory.
+- Backgrounds say which DynB version they need (`min_dynb` in `manifest.json`). The store shows it, and an older DynB skips such a background instead of failing to build.
 
 ### Fixed
+- Animations no longer speed up, stutter or freeze after running for days.
+- Turning off or unplugging the last monitor no longer ends DynB; the wallpaper comes back with the monitor.
+- Release tarball: all backgrounds are listed, not only two.
+- Store: a failed install or update shows the reason.
 - Rare crash after hours of running: the random generator could return exactly 1.0 and pick an item one past the end of a list.
 
 ### Changed
+- Installing a background that is newer than your DynB updates DynB first.
+- Space: the satellite train is drawn in 3 draws instead of 175.
+- The store downloads with `curl`, so it has fewer dependencies and builds faster.
 - Koi Pond replaces Morning City as the default. Existing setups keep the background they use; Morning City stays available and can now be removed.
 - `ctl.sh bench ID` uses the new suite: GPU time and worst frame added, and one-time painting at the start no longer counts, so its numbers are lower than before.
+
+### Removed
+- `ctl.sh status`, `toggle` and `menu` (old Waybar module; use the tray icon, `pause` and `resume`) and `migrate`.
 
 ### Security
 - Updates are installed only if the release tag is signed with the DynB release key. Needs `ssh-keygen` (openssh). `ctl.sh verify TAG` checks a tag by hand.

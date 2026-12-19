@@ -9,7 +9,7 @@ DynB = **Dyn**amic **B**ackgrounds: animated live wallpapers for Hyprland and Wa
 [![Platform: Hyprland / Wayland](https://img.shields.io/badge/platform-Hyprland%20%7C%20Wayland-7b5cff)](#requirements)
 [![CI](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml)
 
-![Koi Pond, the default background, animated](docs/media/koi_pond.gif)
+![Koi Pond, the default background, animated](docs/media/koi_pond.webp)
 
 [Download](https://github.com/Ftoy99/dynb/releases/latest) ·
 [Install](#install) ·
@@ -25,6 +25,7 @@ DynB = **Dyn**amic **B**ackgrounds: animated live wallpapers for Hyprland and Wa
 - **Live city simulation.** Morning City: a violet, blue and pink sunrise over an alien city, with commuters, a train, skyways, drones, bird flocks, steam, lamps and petals, all moving on their own.
 - **Satellite mesh.** A network of satellites crosses the sky and links up overhead.
 - **Rocket launches.** Every so often a rocket lifts off from the edge of the city.
+- **Every monitor its own.** All monitors are found automatically, and each shows its own variation of the scene, at the same time of day. Prefer one picture everywhere? Turn it off in the tray or store; monitors of the same size then share one drawing, which saves CPU and memory.
 - **Low CPU.** One Wayland layer-shell process for all monitors, an FPS cap (30 to 120), and a pause that keeps the tray alive.
 - **Tray icon.** Pause, FPS, background, usage, benchmark and updates from the system tray.
 - **Store.** A small separate window to browse, install, switch and remove backgrounds.
@@ -74,7 +75,7 @@ or, with a Lua config:
 hl.exec_once(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
 ```
 
-Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/releases/latest) as `dynb-vX.Y.Z-linux-x86_64.tar.gz`. `tar -xzf dynb-vX.Y.Z-linux-x86_64.tar.gz -C ~` gives `~/dynb` with the same layout as the repo, ready to run (no Rust needed). The source install above is the one that can update itself.
+Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/releases/latest) as `dynb-vX.Y.Z-linux-x86_64.tar.gz`. `tar -xzf dynb-vX.Y.Z-linux-x86_64.tar.gz -C ~` gives `~/dynb` with the same layout as the repo, ready to run (no Rust needed). All backgrounds are built in. It does not update itself: download the next release. The source install above updates itself and gets new backgrounds from the store.
 
 ### Installation prompt with AI assistant
 
@@ -105,7 +106,7 @@ The store: browse, install and switch backgrounds, check for engine updates, run
 
 Space with the aurora up:
 
-![Space background, animated](docs/media/space.gif)
+![Space background, animated](docs/media/space.webp)
 
 ## Usage
 
@@ -116,18 +117,20 @@ Right-click the tray icon:
 | Pause / Resume | Freezes the scene; the tray stays alive |
 | FPS | Frame cap: 120, 60 or 30 |
 | Background | Switch between installed backgrounds |
+| Different scene on each monitor | On: every monitor its own variation. Off: the same scene on all of them, with less CPU and memory |
 | Usage | Live frame cost of each part, plus Run benchmark and Copy last result |
 | Store… | Opens the store window |
 | Restart / Quit | Restart or stop the wallpaper |
 | Auto-check for updates | Checks for a new release at most every 6 h |
 
-The store (`dynb-store`) is its own small process, so it adds nothing to the wallpaper's memory. It lists the catalogue with previews and lets you Install, Use or Remove a background. Koi Pond is the default and cannot be removed. It also shows live usage and the last benchmark.
+The store (`dynb-store`) is its own small process, so it adds nothing to the wallpaper's memory. It lists the backgrounds on GitHub with previews and lets you Install, Use or Remove them. Each one says which DynB version it needs; if yours is older, Install updates DynB first. Koi Pond is the default and cannot be removed. It also shows live usage and the last benchmark.
 
 Everything is scriptable through `engine/hyprland/ctl.sh`:
 
 ```sh
 ctl.sh start | stop | restart | pause
 ctl.sh fps 30
+ctl.sh monitors different | same
 ctl.sh install <id> | remove <id>
 ctl.sh bench [secs] | bench-all | bench-copy
 ctl.sh update
@@ -145,18 +148,16 @@ Versions are `X.Y.Z`:
 - Fixes bump the last number: `v1.0.1`.
 - New features or larger changes bump the middle: `v1.1.0`.
 
-Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh migrate` once.
-
 ## Backgrounds
 
 ### Available backgrounds
 
 | | Background | What you see | Cost |
 |---|---|---|---|
-| <img src="docs/media/koi_pond.gif" width="320"> | **Koi Pond** (default) | A pond at night from above: a koi school, lily pads, frogs and a reef. The starry sky is mirrored in the water, with paper lanterns, shooting stars and a Milky Way that slowly turns; seasons pass and winter freezes it over. GPU shaders. | ~0.1 ms/frame |
+| <img src="docs/media/koi_pond.webp" width="320"> | **Koi Pond** (default) | A pond at night from above: a koi school, lily pads, frogs and a reef. The starry sky is mirrored in the water, with paper lanterns, shooting stars and a Milky Way that slowly turns; seasons pass and winter freezes it over. GPU shaders. | ~0.1 ms/frame |
 | <img src="docs/media/morning_city.gif" width="320"> | **Morning City** | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~0.4 ms/frame |
-| <img src="docs/media/space.gif" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.3 ms/frame |
-| <img src="docs/media/opal.gif" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds slowly flowing into each other under drifting, twinkling specks. GPU shader. | ~0.01 ms/frame, the lightest |
+| <img src="docs/media/space.webp" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.3 ms/frame |
+| <img src="docs/media/opal.webp" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds slowly flowing into each other under drifting, twinkling specks. GPU shader. | ~0.01 ms/frame, the lightest |
 
 Cost is CPU time per frame at 2560x1440 on a Ryzen 7 5800X, measured offscreen (`ctl.sh bench-all`); all run well under 10 % of one core at 60 fps.
 

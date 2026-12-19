@@ -6,8 +6,6 @@ engine="$(dirname "$here")"; repo="$(dirname "$engine")"
 logdir="${XDG_RUNTIME_DIR:-/tmp}/dynb"; mkdir -p "$logdir"
 conf="$HOME/.config/dynb/settings"
 [ -f "$conf" ] && . "$conf"
-# once: turn a full clone into engine + installed backgrounds (sparse checkout)
-[ -f "$HOME/.cache/dynb/migrated" ] || "$here/ctl.sh" migrate >"$logdir/migrate.log" 2>&1
 pkill -x dynb 2>/dev/null
 bin="${DYNB_TARGET:-$engine/target}/release/dynb"
 # rebuild (wallpaper + dynb-store) when the binary is missing or older than any source
@@ -20,4 +18,5 @@ export DYNB_REPO="$repo"
 DYNB_COMMIT="$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo '?')"
 [ -n "$(git -C "$repo" status --porcelain -- engine backgrounds 2>/dev/null | head -1)" ] && DYNB_COMMIT="$DYNB_COMMIT+dirty"
 export DYNB_COMMIT
-exec "$bin" --preset "${1:-${PRESET:-koi_pond}}" --fps "${2:-${FPS:-30}}" --speed "${3:-${SPEED:-1}}" 2> "$logdir/rust.log"
+same=(); [ "$MONITORS" = same ] && same=(--same)
+exec "$bin" --preset "${1:-${PRESET:-koi_pond}}" --fps "${2:-${FPS:-30}}" --speed "${3:-${SPEED:-1}}" "${same[@]}" 2> "$logdir/rust.log"

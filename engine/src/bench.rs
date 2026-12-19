@@ -138,16 +138,13 @@ mod glprof {
 /// GLES context on pbuffers (no window, no compositor) with a femtovg canvas.
 pub struct Offscreen {
     pub egl: Rc<Egl>,
-    pub display: egl::Display,
-    pub ctx: egl::Context,
-    pub surfs: Vec<egl::Surface>,
     pub canvas: Canvas<OpenGl>,
     pub glc: glow::Context,
     _conn: Connection,
 }
 impl Offscreen {
-    /// `outs` same-size pbuffers, the first one current; `count` installs the GL call counters
-    pub fn new(w: u32, h: u32, outs: usize, count: bool) -> Self {
+    /// `count` installs the GL call counters
+    pub fn new(w: u32, h: u32, count: bool) -> Self {
         let conn = Connection::connect_to_env().expect("no wayland display");
         let egl = Rc::new(egl::Instance::new(egl::Static));
         let display = unsafe { egl.get_display(conn.backend().display_ptr() as *mut c_void) }.expect("display");
@@ -159,10 +156,8 @@ impl Offscreen {
         ];
         let config = egl.choose_first_config(display, &attrs).unwrap().expect("pbuffer config");
         let ctx = egl.create_context(display, config, None, &[egl::CONTEXT_MAJOR_VERSION, 3, egl::NONE]).unwrap();
-        let surfs: Vec<egl::Surface> = (0..outs)
-            .map(|_| egl.create_pbuffer_surface(display, config, &[egl::WIDTH, w as i32, egl::HEIGHT, h as i32, egl::NONE]).unwrap())
-            .collect();
-        egl.make_current(display, Some(surfs[0]), Some(surfs[0]), Some(ctx)).unwrap();
+        let surf = egl.create_pbuffer_surface(display, config, &[egl::WIDTH, w as i32, egl::HEIGHT, h as i32, egl::NONE]).unwrap();
+        egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
         let load = |n: &str| {
             let p = egl.get_proc_address(n).map_or(std::ptr::null(), |p| p as *const c_void);
             if count { glprof::wrap(n, p) } else { p }
@@ -170,7 +165,7 @@ impl Offscreen {
         let mut canvas = Canvas::new(unsafe { OpenGl::new_from_function(load) }.unwrap()).unwrap();
         canvas.set_size(w, h, 1.0);
         let glc = unsafe { glow::Context::from_loader_function(load) };
-        Offscreen { egl, display, ctx, surfs, canvas, glc, _conn: conn }
+        Offscreen { egl, canvas, glc, _conn: conn }
     }
 }
 
@@ -446,7 +441,7 @@ pub fn run(cfg: &Config, o: &Opts, start: Instant) {
         std::process::exit(2);
     }
     let (w, h) = o.size;
-    let mut off = Offscreen::new(w, h, 1, o.detail);
+    let mut off = Offscreen::new(w, h, o.detail);
     let (c, g) = (&mut off.canvas, &off.glc);
     let dt = DT * cfg.speed;
     let t = Instant::now();

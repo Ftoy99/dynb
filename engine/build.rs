@@ -15,6 +15,11 @@ struct Bg {
     mod_rs: PathBuf,
 }
 
+/// "1.10.2" -> [1, 10, 2], to compare versions.
+fn ver(s: &str) -> Vec<u32> {
+    s.split('.').map(|n| n.parse().unwrap_or(0)).collect()
+}
+
 /// `id` -> a Rust identifier, or None when it cannot be one.
 fn module_name(id: &str) -> Option<String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
@@ -52,6 +57,11 @@ fn main() {
                 println!("cargo:warning=backgrounds/{folder}: id must be [A-Za-z0-9_-], skipped");
                 continue;
             };
+            let (need, have) = (get("min_dynb"), env!("CARGO_PKG_VERSION"));
+            if ver(&need) > ver(have) {
+                println!("cargo:warning=backgrounds/{folder} needs DynB {need} or newer (this is {have}), skipped");
+                continue;
+            }
             let name = if get("name").is_empty() { folder.clone() } else { get("name") };
             let default = j.get("default").and_then(|v| v.as_bool()).unwrap_or(false);
             bgs.push(Bg { id: folder, module, name, version: get("version"), default, mod_rs: mod_rs.canonicalize().unwrap_or(mod_rs) });

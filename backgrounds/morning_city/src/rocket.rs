@@ -39,9 +39,9 @@ struct P {
 
 pub struct Rocket {
     rng: Rng,
-    clock: f32,
+    /// seconds to the next launch
+    wait: f32,
     ft: f32, // time since ignition, -1 = idle
-    launches: u32,
     pad_k: f32,
     // booster after separation
     sep_k: f32,
@@ -91,9 +91,8 @@ impl Rocket {
     pub fn new() -> Self {
         Rocket {
             rng: Rng::new(0x20C4E7),
-            clock: 0.0,
+            wait: FIRST_AT,
             ft: -1.0,
-            launches: 0,
             pad_k: 0.0,
             sep_k: 0.0,
             bx: 0.0,
@@ -210,7 +209,7 @@ impl Rocket {
 impl Part for Rocket {
     fn step(&mut self, env: &mut Env, dt: f32) {
         let (w, h, s) = (env.w, env.h, env.s);
-        self.clock += dt;
+        self.wait -= dt;
 
         // --- particles: age, wind gravity on smoke, motion
         let gx = (0.1 + 0.45 * env.wind) * s;
@@ -232,10 +231,9 @@ impl Part for Rocket {
 
         // --- launch state machine
         if self.ft < 0.0 {
-            let due = FIRST_AT + self.launches as f32 * PERIOD;
-            if self.clock >= due {
+            if self.wait <= 0.0 {
                 self.ft = 0.0;
-                self.launches += 1;
+                self.wait += PERIOD;
                 self.staged = false;
                 self.sep_k = 0.0;
             }

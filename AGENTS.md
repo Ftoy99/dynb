@@ -11,7 +11,7 @@ Paths used below: repo `~/dynb`, engine `~/dynb/engine`, control script `~/dynb/
 - **Do not edit the user's compositor config** (`~/.config/hypr/*`) without asking. Show the exact line and where it goes, and wait for a yes.
 - Ask before installing system packages; give the user the exact command for their distro.
 - Do not change `~/.config/dynb/settings` by hand; use `ctl.sh`.
-- Do not delete an existing `~/dynb`. If it exists, report it and ask (an old checkout can be moved over with `ctl.sh migrate`).
+- Do not delete an existing `~/dynb`. If it exists, report it and ask.
 
 ## 1. Check dependencies
 
