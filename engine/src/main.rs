@@ -658,7 +658,6 @@ fn main() {
         fps: std::sync::atomic::AtomicU32::new(cfg.fps.round() as u32),
         quit: AtomicBool::new(false),
         screen_fps: std::sync::Mutex::new(vec![]),
-        preset: std::sync::Mutex::new(cfg.preset.clone()),
     });
     // wake pipe: the tray and SIGUSR1 write a byte, the loop polls the read end
     let mut wake = [-1i32; 2];

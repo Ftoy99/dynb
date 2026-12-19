@@ -1,4 +1,4 @@
-//! dynb-store: background store + engine update settings for the dynb wallpaper.
+//! dynb-store: the DynB window (backgrounds, settings, performance) for the dynb wallpaper.
 //! Separate process so the wallpaper's RAM is not affected. Reads the catalogue
 //! (backgrounds/index.json) and the previews (backgrounds/<id>/preview.png) from
 //! GitHub; nothing else is downloaded until Install (ctl.sh install: sparse
@@ -61,14 +61,8 @@ struct Index {
 
 fn installed() -> Vec<String> {
     let mut v = vec![DEFAULT_PRESET.to_string()];
-    if is_system() {
-        // every shipped background is installed
-        v.extend(std::fs::read_dir(repo_dir().join("backgrounds")).into_iter().flatten().flatten()
-            .filter(|e| e.path().join("manifest.json").is_file())
-            .map(|e| e.file_name().to_string_lossy().to_string()));
-    } else {
-        v.extend(installed_setting());
-    }
+    v.extend(installed_setting());
+    v.extend(get_setting("PRESET"));
     v
 }
 
@@ -203,7 +197,7 @@ fn fetch_catalogue() -> Catalogue {
     let rf = catalogue_ref();
     let remote = http_get(&format!("{RAW}{rf}/backgrounds/index.json")).and_then(|b| serde_json::from_slice::<Index>(&b).ok());
     let (mut presets, online, source) = match remote {
-        Some(i) => (i.backgrounds, true, format!("GitHub ({rf})")),
+        Some(i) => (i.backgrounds, true, "GitHub".to_string()),
         None => (load_local_index(), false, "local copy (GitHub unreachable)".to_string()),
     };
     presets.retain(|p| safe_id(&p.id));
@@ -309,14 +303,18 @@ struct Store {
     usage: Rows,
     bench: Rows,
     check_job: Arc<Mutex<Job>>,
-    monitors_job: Arc<Mutex<Job>>,
+    /// fps, monitors, pause, restart
+    wall_job: Arc<Mutex<Job>>,
+    fps: String,
+    paused: bool,
     bench_job: Arc<Mutex<Job>>,
     /// install/remove (ctl.sh: sparse checkout + rebuild, can take minutes)
     pkg_job: Arc<Mutex<Job>>,
     pkg_what: String,
     note: String,
     bench_msg: String,
-    open_usage: bool,
+    /// Performance tab shown instead of Backgrounds
+    perf: bool,
     last_poll: Instant,
 }
 
@@ -349,7 +347,9 @@ impl Store {
             auto_check: get_setting("UPDATE").as_deref() != Some("off"),
             auto_install: get_setting("UPDATE").as_deref() == Some("auto"),
             same: get_setting("MONITORS").as_deref() == Some("same"),
-            monitors_job: Arc::new(Mutex::new(Job::Idle)),
+            wall_job: Arc::new(Mutex::new(Job::Idle)),
+            fps: get_setting("FPS").unwrap_or_default(),
+            paused: paused(),
             update: read_update(),
             usage: read_usage(),
             bench: read_bench(),
@@ -359,7 +359,7 @@ impl Store {
             pkg_what: String::new(),
             note: String::new(),
             bench_msg: String::new(),
-            open_usage: false,
+            perf: false,
             last_poll: Instant::now(),
         }
     }
@@ -440,7 +440,7 @@ impl Store {
                         {
                             self.pkg(ui.ctx(), "install", p);
                         }
-                        if is_inst && !is_default && !p.local && !is_system() && ui.button("Remove").clicked() {
+                        if is_inst && !is_default && !p.local && ui.button("Remove").clicked() {
                             self.pkg(ui.ctx(), "remove", p);
                         }
                         if is_inst && !is_cur && accent_button(ui, "Use", PINK).clicked() {
@@ -451,32 +451,54 @@ impl Store {
             });
     }
 
-    fn settings_strip(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::new().fill(CARD).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+    /// Every option, one row per subject.
+    fn options(&mut self, ui: &mut egui::Ui) {
+        let running = |j: &Arc<Mutex<Job>>| matches!(*j.lock().unwrap(), Job::Running(_));
+        egui::Frame::new().fill(CARD).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Engine").strong().color(CYAN));
-                if ui.checkbox(&mut self.auto_check, "Auto-check for new releases").changed() {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            option_row(ui, "Wallpaper", |ui| {
+                let mut run = None;
+                ui.add_enabled_ui(!running(&self.wall_job), |ui| {
+                    for f in ["30", "60", "120"] {
+                        if ui.selectable_label(self.fps == f, format!("{f} fps")).clicked() && self.fps != f {
+                            self.fps = f.into();
+                            run = Some(vec!["fps", f]);
+                        }
+                    }
+                    let mut each = !self.same;
+                    if ui.checkbox(&mut each, "Different scene on each monitor").on_hover_text("off: one scene for all monitors, less CPU and memory").changed() {
+                        self.same = !each;
+                        run = Some(vec!["monitors", if each { "different" } else { "same" }]);
+                    }
+                    if ui.button(if self.paused { "Resume" } else { "Pause" }).clicked() {
+                        run = Some(vec![if self.paused { "resume" } else { "pause" }]);
+                        self.paused = !self.paused;
+                    }
+                    if ui.button("Restart").clicked() {
+                        run = Some(vec!["restart"]);
+                    }
+                });
+                if let Some(args) = run {
+                    ctl_job(args.into_iter().map(String::from).collect(), self.wall_job.clone(), ui.ctx().clone());
+                }
+            });
+            option_row(ui, "Updates", |ui| {
+                if ui.checkbox(&mut self.auto_check, "Check automatically").changed() {
                     self.auto_install = false;
                     set_setting("UPDATE", if self.auto_check { "engine" } else { "off" });
                 }
                 let on = self.auto_check && self_updates();
-                if ui.add_enabled(on, egui::Checkbox::new(&mut self.auto_install, "Install updates automatically")).changed() {
+                if ui.add_enabled(on, egui::Checkbox::new(&mut self.auto_install, "Install automatically")).changed() {
                     set_setting("UPDATE", if self.auto_install { "auto" } else { "engine" });
                 }
-                let mut each = !self.same;
-                if ui.checkbox(&mut each, "Different scene on each monitor").on_hover_text("off: one scene for all monitors, less CPU and memory").changed() {
-                    self.same = !each;
-                    ctl_job(vec!["monitors".into(), if each { "different" } else { "same" }.into()], self.monitors_job.clone(), ui.ctx().clone());
-                }
                 let job = self.check_job.lock().unwrap().clone();
-                let busy = matches!(job, Job::Running(_));
-                if ui.add_enabled(!busy, egui::Button::new("Check now")).clicked() {
+                if ui.add_enabled(!matches!(job, Job::Running(_)), egui::Button::new("Check now")).clicked() {
                     ctl_job(vec!["check".into()], self.check_job.clone(), ui.ctx().clone());
                 }
                 if self.update.ahead > 0 {
                     let tag = self.update.latest.clone();
-                    let free = !matches!(*self.pkg_job.lock().unwrap(), Job::Running(_));
+                    let free = !running(&self.pkg_job);
                     if ui.add_enabled_ui(free, |ui| accent_button(ui, &format!("Update available ({tag})"), PINK)).inner.clicked() {
                         self.pkg_what = format!("update to {tag}");
                         ctl_job(vec!["update".into()], self.pkg_job.clone(), ui.ctx().clone());
@@ -487,53 +509,74 @@ impl Store {
                     Job::Done(r) => r,
                     Job::Idle => update_text(&self.update),
                 };
-                ui.label(RichText::new(format!("last check: {shown}")).size(12.0).color(DIM));
+                ui.label(RichText::new(shown).size(12.0).color(DIM));
             });
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Usage").strong().color(CYAN));
+            option_row(ui, "Benchmark", |ui| {
                 let job = self.bench_job.lock().unwrap().clone();
-                match job {
-                    Job::Running(t) => {
-                        ui.add_enabled(false, egui::Button::new("Benchmark"));
-                        ui.label(
-                            RichText::new(format!("running… {} / 20 s", t.elapsed().as_secs())).size(12.0).color(DIM),
-                        );
-                    }
-                    Job::Idle | Job::Done(_) => {
-                        if ui
-                            .button("Benchmark")
-                            .on_hover_text("measures the running wallpaper for 20 s (read-only)")
-                            .clicked()
-                        {
-                            ctl_job(vec!["bench".into(), "20".into()], self.bench_job.clone(), ui.ctx().clone());
-                        }
-                        if ui
-                            .button("Copy result (for Claude)")
-                            .on_hover_text("copies the last benchmark as markdown, ready to paste")
-                            .clicked()
-                        {
-                            let _ = std::process::Command::new(ctl()).arg("bench-copy").spawn();
-                        }
-                        if !self.bench_msg.is_empty() {
-                            ui.label(RichText::new(&self.bench_msg).size(12.0).color(PINK));
-                        }
-                    }
+                let busy = matches!(job, Job::Running(_));
+                if ui.add_enabled(!busy, egui::Button::new("Run benchmark")).on_hover_text("measures the running wallpaper for 20 s").clicked() {
+                    self.bench_msg.clear();
+                    ctl_job(vec!["bench".into(), "20".into()], self.bench_job.clone(), ui.ctx().clone());
+                }
+                if ui.add_enabled(!busy, egui::Button::new("Copy result")).on_hover_text("the last benchmark as a Markdown table").clicked() {
+                    ctl_detached(&["bench-copy"]);
+                }
+                if let Job::Running(t) = job {
+                    ui.label(RichText::new(format!("running… {} / 20 s", t.elapsed().as_secs())).size(12.0).color(DIM));
+                } else if !self.bench_msg.is_empty() {
+                    ui.label(RichText::new(&self.bench_msg).size(12.0).color(PINK));
                 }
             });
-            let open = std::mem::take(&mut self.open_usage);
-            egui::CollapsingHeader::new(RichText::new("What each part costs").size(12.0).color(DIM))
-                .default_open(false)
-                .open(if open { Some(true) } else { None })
-                .show(ui, |ui| {
-                    let n = if ui.available_width() < 700.0 { 1 } else { 2 };
-                    ui.columns(n, |cols| {
-                        table(&mut cols[0], "Live (every 3 s)", &self.usage, "no data yet");
-                        table(&mut cols[n - 1], "Last benchmark", &self.bench, "no benchmark yet");
-                    });
-                });
         });
     }
+
+    /// Performance tab: live cost per part and the last benchmark.
+    fn performance(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new().fill(CARD).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let n = if ui.available_width() < 700.0 { 1 } else { 2 };
+            ui.columns(n, |cols| {
+                table(&mut cols[0], "Live: what each part costs per frame", &self.usage, "no data yet");
+                table(&mut cols[n - 1], "Last benchmark", &self.bench, "no benchmark yet");
+            });
+        });
+    }
+}
+
+/// Display name: "landmarks" -> "Landmarks", "hover_cars" -> "Hover cars".
+fn cap(k: &str) -> String {
+    let k = k.replace('_', " ");
+    let mut c = k.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+fn set_setting(key: &str, val: &str) {
+    let p = settings_path();
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let mut out = String::new();
+    let mut found = false;
+    for l in old.lines() {
+        if l.starts_with(&format!("{key}=")) {
+            out.push_str(&format!("{key}={val}\n"));
+            found = true;
+        } else {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    if !found {
+        out.push_str(&format!("{key}={val}\n"));
+    }
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(&p, out);
+}
+
+/// Ids in the `PRESETS` setting (comma- or space-separated).
+fn installed_setting() -> Vec<String> {
+    let s = get_setting("PRESETS").unwrap_or_default();
+    s.split([',', ' ']).filter(|p| !p.is_empty()).map(String::from).collect()
 }
 
 const GAP: f32 = 12.0;
@@ -543,6 +586,21 @@ fn card_grid(room: f32) -> (usize, f32) {
     const EDGE: f32 = 22.0; // card margin + border, both sides
     let cols = ((room + GAP) / (240.0 + EDGE + GAP)).floor().max(1.0);
     (cols as usize, ((room + GAP) / cols - GAP - EDGE).floor().min(320.0))
+}
+
+/// A label in its own column, then controls that wrap beside it.
+fn option_row(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(Vec2::new(76.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(76.0);
+            ui.label(RichText::new(name).strong().color(CYAN));
+        });
+        ui.horizontal_wrapped(add);
+    });
+}
+
+fn paused() -> bool {
+    std::fs::read_to_string(runtime_dir().join("state")).is_ok_and(|s| s.trim() == "paused")
 }
 
 fn tag(ui: &mut egui::Ui, text: &str, c: Color32) {
@@ -583,6 +641,8 @@ impl eframe::App for Store {
         if self.last_poll.elapsed() >= Duration::from_secs(3) {
             self.last_poll = Instant::now();
             self.usage = read_usage();
+            self.fps = get_setting("FPS").unwrap_or_default();
+            self.paused = paused();
             self.update = read_update();
             self.installed = installed();
             self.current = get_setting("PRESET").unwrap_or_else(|| DEFAULT_PRESET.into());
@@ -601,7 +661,7 @@ impl eframe::App for Store {
         if let Some(t) = finished {
             self.bench = read_bench();
             self.bench_msg = if t.contains("not running") || t.contains("exited") { t } else { String::new() };
-            self.open_usage = true;
+            self.perf = true;
         }
         // a finished install/remove: show its output, re-read installed + local folders
         let pkg_done = {
@@ -648,21 +708,28 @@ impl eframe::App for Store {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("DynB").size(26.0).strong().color(PINK));
-                    ui.label(RichText::new("background store").size(26.0).color(CYAN));
                     ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).size(13.0).color(DIM));
-                    let s = if source.is_empty() { "loading catalogue…".to_string() } else { format!("catalogue: {source}") };
-                    ui.label(RichText::new(s).size(12.0).color(DIM));
+                    for (perf, name) in [(false, "Backgrounds"), (true, "Performance")] {
+                        let on = self.perf == perf;
+                        if ui.selectable_label(on, RichText::new(name).size(18.0).color(if on { TEXT } else { DIM })).clicked() {
+                            self.perf = perf;
+                        }
+                    }
                 });
-                ui.label(
-                    RichText::new(
-                        "Install downloads that one background and rebuilds DynB, after updating DynB first if the background needs a newer version. Updates never add backgrounds on their own.",
-                    )
-                    .size(12.0)
-                    .color(DIM),
-                );
                 ui.add_space(8.0);
-                self.settings_strip(ui);
+                self.options(ui);
                 ui.add_space(10.0);
+                if !self.note.is_empty() {
+                    ui.label(RichText::new(&self.note).size(12.0).color(CYAN));
+                    ui.add_space(8.0);
+                }
+                if self.perf {
+                    self.performance(ui);
+                    return;
+                }
+                let s = if source.is_empty() { "loading catalogue…".to_string() } else { format!("Catalogue: {source}. New backgrounds are never added on their own.") };
+                ui.label(RichText::new(s).size(12.0).color(DIM));
+                ui.add_space(4.0);
                 let (cols, width) = card_grid(ui.available_width());
                 for row in presets.chunks(cols) {
                     ui.horizontal_top(|ui| {
@@ -677,10 +744,6 @@ impl eframe::App for Store {
                     });
                     ui.add_space(GAP);
                 }
-                if !self.note.is_empty() {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(&self.note).size(12.0).color(CYAN));
-                }
             });
         });
     }
@@ -689,7 +752,7 @@ impl eframe::App for Store {
 fn main() -> eframe::Result {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("DynB Store")
+            .with_title("DynB")
             .with_app_id("dynb-store")
             .with_inner_size([760.0, 720.0])
             .with_min_inner_size([420.0, 400.0]),

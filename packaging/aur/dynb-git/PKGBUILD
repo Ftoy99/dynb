@@ -48,7 +48,7 @@ package() {
     [ -f "$d/manifest.json" ] || continue
     install -Dm644 "$d/manifest.json" "$d/preview.png" -t "$root/$d"
   done
-  # marks a package install: no self-update, every background built in
+  # marks a package install: no self-update, no sources
   touch "$root/.system"
 
   install -d "$pkgdir/usr/bin"

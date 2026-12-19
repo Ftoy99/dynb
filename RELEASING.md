@@ -38,8 +38,8 @@ A tag with a suffix (`v1.1.0-rc.1`) is published as a prerelease; installed apps
 
 ## How the in-app update check works
 
-- The tray (at most every 6 h, when "Auto-check for updates" is on) and the store's "Check now" run `ctl.sh check`, which calls `https://api.github.com/repos/Ftoy99/dynb/releases/latest`. That endpoint returns only the newest published, non-draft, non-prerelease release.
+- The tray (at most every 6 h, when "Check automatically" is on) and "Check now" in the DynB window run `ctl.sh check`, which calls `https://api.github.com/repos/Ftoy99/dynb/releases/latest`. That endpoint returns only the newest published, non-draft, non-prerelease release.
 - If its `tag_name` is newer than the installed tag (`git describe --tags`), the tray shows "Update available (vX.Y.Z)".
 - `ctl.sh update` fetches that tag, verifies its signature (refuses and changes nothing if it is bad), checks it out, rebuilds in `engine/` and restarts. It never pulls `main`. A prebuilt install (has `.system` and `VERSION`) downloads the tarball and its `.sig` instead, and keeps the old files unless the signature, the version and a test run are good. Installed backgrounds and `~/.config/dynb/settings` are kept.
-- With "Install updates automatically" (`UPDATE=auto`) the tray runs `ctl.sh update` by itself after such a check.
+- With "Install automatically" (`UPDATE=auto`) the tray runs `ctl.sh update` by itself after such a check.
 - So nothing reaches users until a tag is pushed and the Release is published.

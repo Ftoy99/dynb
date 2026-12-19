@@ -87,7 +87,7 @@ jobs:
           for d in backgrounds/*/; do
             install -Dm644 "$d/manifest.json" "$d/preview.png" -t "$root/$d"
           done
-          # every background is built in, no sources; VERSION lets it update itself
+          # the program has every background (the store installs them), no sources; VERSION lets it update itself
           touch "$root/.system"
           cp backgrounds/index.json "$root/backgrounds/"
           [ -f backgrounds/README.md ] && cp backgrounds/README.md "$root/backgrounds/"

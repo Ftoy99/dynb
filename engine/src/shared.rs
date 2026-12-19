@@ -27,7 +27,7 @@ pub fn repo_dir() -> PathBuf {
 
 // ---- settings: ~/.config/dynb/settings, KEY=value ----
 
-fn settings_path() -> PathBuf {
+pub fn settings_path() -> PathBuf {
     home().join(".config/dynb/settings")
 }
 
@@ -39,35 +39,6 @@ fn value(text: &str, key: &str) -> Option<String> {
 
 pub fn get_setting(key: &str) -> Option<String> {
     value(&std::fs::read_to_string(settings_path()).ok()?, key)
-}
-
-pub fn set_setting(key: &str, val: &str) {
-    let p = settings_path();
-    let old = std::fs::read_to_string(&p).unwrap_or_default();
-    let mut out = String::new();
-    let mut found = false;
-    for l in old.lines() {
-        if l.starts_with(&format!("{key}=")) {
-            out.push_str(&format!("{key}={val}\n"));
-            found = true;
-        } else {
-            out.push_str(l);
-            out.push('\n');
-        }
-    }
-    if !found {
-        out.push_str(&format!("{key}={val}\n"));
-    }
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(&p, out);
-}
-
-/// Ids in the `PRESETS` setting (comma- or space-separated).
-pub fn installed_setting() -> Vec<String> {
-    let s = get_setting("PRESETS").unwrap_or_default();
-    s.split([',', ' ']).filter(|p| !p.is_empty()).map(String::from).collect()
 }
 
 /// Package install: every built-in background counts as installed.
@@ -102,13 +73,6 @@ pub fn read_update() -> Update {
 
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
-/// Display name: "landmarks" -> "Landmarks", "hover_cars" -> "Hover cars".
-pub fn cap(k: &str) -> String {
-    let k = k.replace('_', " ");
-    let mut c = k.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 #[cfg(test)]

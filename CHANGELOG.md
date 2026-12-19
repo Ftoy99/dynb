@@ -10,20 +10,23 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 - Opal background: pastel liquid marble with drifting specks, drawn by a GPU shader. The lightest one.
 - Engine: backgrounds can draw with their own GLES 3 shaders (`Part::backdrop`, `api::gl`).
 - Benchmark suite: `ctl.sh bench-all` measures every background offscreen (CPU and GPU time per part, worst frames, memory, start time), keeps a local history and writes an HTML report. `bench-baseline` and `bench-check` find regressions; `bench-report` and `bench-copy all` show the last results.
-- Every monitor shows its own variation of the background instead of the same picture. "Different scene on each monitor" in the tray or store (`ctl.sh monitors different|same`) turns this off, which also saves CPU and memory.
+- Every monitor shows its own variation of the background instead of the same picture. "Different scene on each monitor" (`ctl.sh monitors different|same`) turns this off, which also saves CPU and memory.
 - Backgrounds say which DynB version they need (`min_dynb` in `manifest.json`). The store shows it, and an older DynB skips such a background instead of failing to build.
 - Prebuilt installs (release tarball) update themselves: signed download, no Rust needed. From v1.0.0, download once by hand.
-- "Install updates automatically" in the tray and store, off by default.
+- Updates can install themselves ("Install automatically"), off by default.
+- One window for everything: backgrounds, all options (fps, monitors, pause, restart, updates) and the benchmark, with a Performance tab.
 
 ### Fixed
 - Animations no longer speed up, stutter or freeze after running for days.
 - Turning off or unplugging the last monitor no longer ends DynB; the wallpaper comes back with the monitor.
-- Release tarball: all backgrounds are listed, not only two.
 - Store: a failed install or update shows the reason.
 - Store: the page fits small and tiled windows; backgrounds no longer run off the right edge.
 - Rare crash after hours of running: the random generator could return exactly 1.0 and pick an item one past the end of a list.
 
 ### Changed
+- DynB comes with Koi Pond only, prebuilt downloads too; the other backgrounds are installed from the store. The ones you have stay.
+- The tray menu is only Open DynB, Pause, Quit, and an update when there is one. Everything else moved to the window.
+- The copied benchmark is a plain Markdown table.
 - Installing a background that is newer than your DynB updates DynB first.
 - Space: the satellite train is drawn in 3 draws instead of 175.
 - The store downloads with `curl`, so it has fewer dependencies and builds faster.

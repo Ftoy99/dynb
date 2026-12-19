@@ -26,7 +26,7 @@ the store updates DynB first.
     engine/hyprland/ctl.sh use my_bg                  # run it as the wallpaper
     engine/hyprland/ctl.sh thumb my_bg                # write preview.png (640x360)
     engine/hyprland/ctl.sh bench my_bg                # offscreen: cost per part
-    engine/hyprland/ctl.sh bench-copy                 # result as markdown for Claude
+    engine/hyprland/ctl.sh bench-copy                 # copy the result as a Markdown table
 
 A folder you add yourself stays local (shown as "Local" in the store); nothing
 goes to GitHub.

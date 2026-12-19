@@ -85,14 +85,15 @@ valid_id() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "bad id \"$1\" (letters, digi
 is_sparse() { [ "$(git -C "$repo" config --bool core.sparseCheckout 2>/dev/null)" = true ]; }
 tracked() { git -C "$repo" cat-file -e "${2:-HEAD}:backgrounds/$1/manifest.json" 2>/dev/null; } # ID [COMMIT]
 present() { [ -f "$bgdir/$1/manifest.json" ] && { system || [ -f "$bgdir/$1/src/mod.rs" ]; }; }
-# release tarball or distro package: marked by .system, every background built in,
+# release tarball or distro package: marked by .system, the code of every background is in
+# the program (install only lists it in PRESETS),
 # no sources to rebuild from. Only the tarball has VERSION: it updates itself.
 system() { [ -f "$repo/.system" ]; }
 prebuilt() { system && [ -f "$repo/VERSION" ]; }
-pkg_only() { system && { note "This DynB has all backgrounds built in: nothing to install or remove here, and a distro package is updated by its package manager." >&2; exit 1; }; return 0; }
+pkg_only() { system && { note "This DynB is a distro package: update it with your package manager." >&2; exit 1; }; return 0; }
 installed_ids() {
-  if system; then ls "$bgdir" | while read -r d; do [ -f "$bgdir/$d/manifest.json" ] && echo "$d"; done; return; fi
-  printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } | awk 'NF && !s[$0]++'
+  local cur=; system && cur="$PRESET" # used before it had to be installed
+  printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } $cur | awk 'NF && !s[$0]++'
 }
 save_installed() { setkey PRESETS "$(printf '%s\n' "$@" | awk 'NF && !s[$0]++' | paste -sd,)"; . "$conf"; }
 # cone mode: engine/ + backgrounds/<installed>/ (root files and backgrounds/index.json come with it)
@@ -108,12 +109,12 @@ full() {
 install_bg() {
   local id="$1"
   valid_id "$id"
-  if prebuilt; then
+  if system; then
     present "$id" || update || exit 1
     present "$id" || die "no background \"$id\" in the latest DynB"
-    echo "$id is built in"; return 0
+    save_installed $(installed_ids) "$id"
+    note "installed $id"; return 0
   fi
-  pkg_only
   if present "$id" && ! tracked "$id"; then echo "$id is a local folder, already built in"; return 0; fi
   if ! tracked "$id"; then
     # newer than this version: update first, then go on with the new ctl.sh
@@ -129,11 +130,10 @@ install_bg() {
   return 0
 }
 remove_bg() {
-  pkg_only
   local id="$1" cur="$PRESET"
   valid_id "$id"
   [ "$id" = "$DEFAULT_BG" ] && die "$id is the default background, it cannot be removed"
-  if present "$id" && ! tracked "$id"; then die "$id is a local folder (not from GitHub); delete backgrounds/$id yourself if you want it gone"; fi
+  if ! system && present "$id" && ! tracked "$id"; then die "$id is a local folder (not from GitHub); delete backgrounds/$id yourself if you want it gone"; fi
   save_installed $(installed_ids | grep -vx "$id")
   [ "$cur" = "$id" ] && setkey PRESET "$DEFAULT_BG"
   if is_sparse; then apply_sparse || die "sparse checkout failed"; fi
@@ -143,7 +143,7 @@ remove_bg() {
 }
 use_bg() {
   valid_id "$1"
-  present "$1" || die "$1 is not installed: ctl.sh install $1"
+  present "$1" && { ! system || installed_ids | grep -qx "$1"; } || die "$1 is not installed: ctl.sh install $1"
   setkey PRESET "$1"
   build --if-stale || die "build failed, see $rt/build.log"
   restart_if_running
@@ -423,7 +423,7 @@ bench_offline() {
   suite run "$id" --size "${2:-${size:-2560x1440}}" --kv "$rt/bench.part" || return 1
   { echo "date $(date '+%F %H:%M')"; sysinfo; cat "$rt/bench.part"; } > "$rt/bench.txt"; rm -f "$rt/bench.part"
 }
-# last result as markdown for Claude -> clipboard
+# last result as markdown -> clipboard
 bench_copy() {
   local f="$rt/bench.txt" out
   if [ "$1" = all ]; then out=$(suite md) || return 1; else
@@ -438,7 +438,7 @@ for l in open(sys.argv[1]):
     elif f[0] in ("flush", "swap", "step", "total", "worst", "gpu"): extra.append((f[0], f[1]))
     else: kv[f[0]] = l.split(None, 1)[1].strip() if len(f) > 1 else ""
 g = kv.get
-o = ["DynB benchmark — paste this to Claude to optimize", ""]
+o = ["### DynB benchmark", ""]
 o.append(f"- date: {g('date','?')}")
 o.append(f"- mode: {g('mode','?')}")
 c = g("commit", "?")
@@ -460,7 +460,7 @@ EOF
 )
   fi
   if command -v wl-copy >/dev/null; then printf '%s\n' "$out" | wl-copy; echo "copied"; else printf '%s\n' "$out"; fi
-  command -v notify-send >/dev/null && notify-send -a DynB "DynB" "Benchmark result copied (paste it to Claude)"
+  command -v notify-send >/dev/null && notify-send -a DynB "DynB" "Benchmark result copied"
   return 0
 }
 

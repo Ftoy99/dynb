@@ -12,13 +12,12 @@ use std::{
 
 use ksni::{
     blocking::TrayMethods,
-    menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu},
+    menu::StandardItem,
     Icon, MenuItem, ToolTip,
 };
 
 use crate::shared::*;
 
-pub const FPS_CHOICES: [u32; 3] = [120, 60, 30];
 /// Engine update check interval (git fetch only).
 const CHECK_EVERY_SECS: u64 = 6 * 3600;
 /// Tray stats refresh while drawing. Paused: none (the menu refreshes when it opens).
@@ -44,56 +43,6 @@ pub struct Shared {
     pub quit: AtomicBool,
     /// drawn fps per screen, published by the render loop
     pub screen_fps: Mutex<Vec<f32>>,
-    pub preset: Mutex<String>,
-}
-
-/// Backgrounds for the Preset menu: (id, label). Compiled-in ones that are the
-/// default, installed (settings `PRESETS=a,b`) or local-only (not in the
-/// catalogue `backgrounds/index.json`). Default first.
-pub fn installed_presets() -> Vec<(String, String)> {
-    let mut installed = installed_setting();
-    installed.extend(get_setting("PRESET"));
-    let index = std::fs::read_to_string(repo_dir().join("backgrounds/index.json")).unwrap_or_default();
-    let mut v = vec![];
-    for &(id, name, _) in crate::backgrounds::ALL {
-        let local = !index.contains(&format!("\"{id}\""));
-        if is_system() || id == crate::backgrounds::DEFAULT || installed.iter().any(|p| p == id) || local {
-            let label = if local { format!("{name} (local)") } else { name.to_string() };
-            v.push((id.to_string(), label));
-        }
-    }
-    v
-}
-
-/// Usage submenu lines from the render loop's `usage` file (total first, flush/step last).
-fn read_usage() -> Vec<String> {
-    let Ok(s) = std::fs::read_to_string(runtime_dir().join("usage")) else {
-        return vec!["no data yet".into()];
-    };
-    let (mut top, mut parts, mut bottom) = (vec![], vec![], vec![]);
-    for l in s.lines() {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        match f.as_slice() {
-            ["total", ms, ..] => top.push(format!("Total   {ms} ms / frame")),
-            ["fps", v, ..] => top.push(format!("Drawn fps   {v}")),
-            ["outputs", v, ..] => top.push(format!("Outputs   {v}")),
-            [k, ms] => bottom.push(format!("{}   {ms} ms", cap(k))),
-            [k, ms, sh, ..] => parts.push(format!("{}   {ms} ms  {}%", cap(k), sh.trim_end_matches('%'))),
-            _ => {}
-        }
-    }
-    if top.is_empty() && parts.is_empty() && bottom.is_empty() {
-        return vec!["no data yet".into()];
-    }
-    top.into_iter().chain(parts).chain(bottom).collect()
-}
-
-/// Last line of the benchmark log written by `ctl.sh bench`.
-fn read_last_bench() -> String {
-    std::fs::read_to_string(home().join(".local/state/dynb/bench.log"))
-        .ok()
-        .and_then(|s| s.lines().last().map(|l| l.to_string()))
-        .unwrap_or_else(|| "no benchmark yet".into())
 }
 
 /// Run a shell snippet fully detached (survives this process being killed).
@@ -153,18 +102,11 @@ fn pixmap(size: i32, paused: bool) -> Icon {
 
 struct DynbTray {
     sh: Arc<Shared>,
-    /// CPU sample for the stats line: (process ticks, when)
+    /// CPU sample for the tooltip: (process ticks, when)
     cpu_prev: (u64, Instant),
     cpu_pct: f32,
     stats: String,
-    /// (id, label) shown in the Preset menu
-    installed: Vec<(String, String)>,
-    usage: Vec<String>,
-    last_bench: String,
     update: Update,
-    auto_check: bool,
-    auto_install: bool,
-    same: bool,
 }
 
 impl DynbTray {
@@ -173,7 +115,7 @@ impl DynbTray {
         self.sh.paused.store(!p, Relaxed);
         poke();
     }
-    /// Re-read stats, usage, presets, bench and update state (a few small files).
+    /// Re-read stats and update state (a few small files).
     fn refresh(&mut self) {
         let p = self.sh.paused.load(Relaxed);
         let now = Instant::now();
@@ -197,13 +139,7 @@ impl DynbTray {
             self.cpu_pct,
             read_rss_mb().unwrap_or(0)
         );
-        self.installed = installed_presets();
-        self.usage = read_usage();
-        self.last_bench = read_last_bench();
         self.update = read_update();
-        self.auto_check = get_setting("UPDATE").as_deref() != Some("off");
-        self.auto_install = get_setting("UPDATE").as_deref() == Some("auto");
-        self.same = get_setting("MONITORS").as_deref() == Some("same");
     }
 }
 
@@ -236,161 +172,24 @@ impl ksni::Tray for DynbTray {
     fn menu_about_to_show(&mut self) {
         self.refresh();
     }
+    /// Only the essentials: every option is in the DynB window.
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let paused = self.sh.paused.load(Relaxed);
-        let fps = self.sh.fps.load(Relaxed);
-        let cur_preset = self.sh.preset.lock().map(|p| p.clone()).unwrap_or_default();
-        let sel_fps = FPS_CHOICES.iter().position(|&f| f == fps).unwrap_or(usize::MAX);
-        let sel_preset = self.installed.iter().position(|p| p.0 == cur_preset).unwrap_or(usize::MAX);
-        let mut usage: Vec<MenuItem<Self>> = self
-            .usage
-            .iter()
-            .map(|l| StandardItem { label: l.clone(), enabled: false, ..Default::default() }.into())
-            .collect();
-        usage.push(MenuItem::Separator);
-        usage.push(
-            StandardItem {
-                label: "Run benchmark (20 s)".into(),
-                activate: Box::new(|_: &mut Self| ctl_detached("bench 20")),
-                ..Default::default()
-            }
-            .into(),
-        );
-        usage.push(StandardItem { label: format!("last: {}", self.last_bench), enabled: false, ..Default::default() }.into());
-        usage.push(
-            StandardItem {
-                label: "Copy result (for Claude)".into(),
-                activate: Box::new(|_: &mut Self| ctl_detached("bench-copy")),
-                ..Default::default()
-            }
-            .into(),
-        );
-        let mut items: Vec<MenuItem<Self>> = vec![
-            StandardItem { label: self.stats.clone(), enabled: false, ..Default::default() }.into(),
-            MenuItem::Separator,
-            StandardItem {
-                label: if paused { "Resume".into() } else { "Pause".into() },
-                activate: Box::new(|t: &mut Self| t.toggle()),
-                ..Default::default()
-            }
-            .into(),
-            SubMenu {
-                label: format!("FPS ({fps})"),
-                submenu: vec![RadioGroup {
-                    selected: sel_fps,
-                    select: Box::new(|t: &mut Self, i| {
-                        if let Some(&f) = FPS_CHOICES.get(i) {
-                            t.sh.fps.store(f, Relaxed);
-                            set_setting("FPS", &f.to_string());
-                            poke();
-                        }
-                    }),
-                    options: FPS_CHOICES
-                        .iter()
-                        .map(|f| RadioItem { label: format!("{f} fps"), ..Default::default() })
-                        .collect(),
-                }
-                .into()],
-                ..Default::default()
-            }
-            .into(),
-            SubMenu {
-                label: "Background".into(),
-                submenu: vec![RadioGroup {
-                    selected: sel_preset,
-                    select: Box::new(|t: &mut Self, i| {
-                        if let Some((p, _)) = t.installed.get(i).cloned()
-                            && t.sh.preset.lock().map(|c| *c != p).unwrap_or(false) {
-                                set_setting("PRESET", &p);
-                                restart_script("");
-                            }
-                    }),
-                    options: self.installed.iter().map(|p| RadioItem { label: p.1.clone(), ..Default::default() }).collect(),
-                }
-                .into()],
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "Different scene on each monitor".into(),
-                checked: !self.same,
-                activate: Box::new(|t: &mut Self| {
-                    t.same = !t.same;
-                    ctl_detached(if t.same { "monitors same" } else { "monitors different" });
-                }),
-                ..Default::default()
-            }
-            .into(),
-            SubMenu { label: "Usage".into(), submenu: usage, ..Default::default() }.into(),
-            StandardItem {
-                label: "Store…".into(),
-                activate: Box::new(|_: &mut Self| launch_store()),
-                ..Default::default()
-            }
-            .into(),
-            MenuItem::Separator,
-            StandardItem {
-                label: "Restart".into(),
-                activate: Box::new(|_: &mut Self| restart_script("")),
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "Auto-check for updates".into(),
-                checked: self.auto_check,
-                activate: Box::new(|t: &mut Self| {
-                    t.auto_check = !t.auto_check;
-                    t.auto_install = false;
-                    set_setting("UPDATE", if t.auto_check { "engine" } else { "off" });
-                }),
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "Install updates automatically".into(),
-                enabled: self.auto_check && self_updates(),
-                checked: self.auto_install,
-                activate: Box::new(|t: &mut Self| {
-                    t.auto_install = !t.auto_install;
-                    set_setting("UPDATE", if t.auto_install { "auto" } else { "engine" });
-                }),
-                ..Default::default()
-            }
-            .into(),
-            StandardItem {
-                label: "Quit".into(),
-                activate: Box::new(|t: &mut Self| {
-                    t.sh.quit.store(true, Relaxed);
-                    poke();
-                }),
-                ..Default::default()
-            }
-            .into(),
+        let item = |label: &str, activate: fn(&mut Self)| -> MenuItem<Self> {
+            StandardItem { label: label.into(), activate: Box::new(activate), ..Default::default() }.into()
+        };
+        let mut items = vec![
+            item("Open DynB…", |_| launch_store()),
+            item(if self.sh.paused.load(Relaxed) { "Resume" } else { "Pause" }, |t| t.toggle()),
         ];
         if self.update.ahead > 0 {
-            let at = items.len() - 3;
-            items.insert(
-                at,
-                StandardItem {
-                    label: if self.update.latest == "main" {
-                        format!("Update ({} new commits on main)", self.update.ahead)
-                    } else {
-                        format!("Update available ({})", self.update.latest)
-                    },
-                    activate: Box::new(|_: &mut Self| ctl_detached("update")),
-                    ..Default::default()
-                }
-                .into(),
-            );
+            items.push(item(&format!("Update available ({})", self.update.latest), |_| ctl_detached("update")));
         }
+        items.push(item("Quit", |t| {
+            t.sh.quit.store(true, Relaxed);
+            poke();
+        }));
         items
     }
-}
-
-/// Optional prefix command, then ctl.sh restart, detached.
-fn restart_script(prefix: &str) {
-    let ctl = repo_dir().join("engine/hyprland/ctl.sh");
-    detached(&format!("sleep 0.2; {prefix}'{}' restart", ctl.display()));
 }
 
 /// `ctl.sh <args>`, detached (survives a restart of this process).
@@ -399,7 +198,7 @@ fn ctl_detached(args: &str) {
     detached(&format!("'{}' {args}", ctl.display()));
 }
 
-/// Open the preset store window (separate process, own RAM).
+/// Open the DynB window: backgrounds, settings, performance (separate process, own RAM).
 fn launch_store() {
     let exe = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("dynb-store")));
     match exe {
@@ -455,13 +254,7 @@ pub fn spawn(sh: Arc<Shared>) -> std::thread::Thread {
             cpu_prev: (read_cpu_ticks().unwrap_or(0), Instant::now()),
             cpu_pct: 0.0,
             stats: "DynB: starting...".into(),
-            installed: installed_presets(),
-            usage: read_usage(),
-            last_bench: read_last_bench(),
             update: read_update(),
-            auto_check: get_setting("UPDATE").as_deref() != Some("off"),
-            auto_install: get_setting("UPDATE").as_deref() == Some("auto"),
-            same: get_setting("MONITORS").as_deref() == Some("same"),
         };
         let checking = Arc::new(AtomicBool::new(false));
         let handle = match tray.spawn() {
