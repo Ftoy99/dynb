@@ -7,8 +7,9 @@
 
 use crate::api::util::{bake_radial, blit_baked, fill_circle, hexa, line, Cache, Cv, Rng};
 
-/// Sky turns once per this many seconds around the pole (Polaris), which stays put.
-const TURN: f32 = 10.0 * 60.0;
+/// Star field turns once per this many seconds around the pole (Polaris).
+/// Black hole, galaxies and constellations stay fixed (turning them all was dizzying).
+const TURN: f32 = 20.0 * 60.0;
 /// pole as screen fractions
 const POLE: (f32, f32) = (0.5, 0.34);
 /// sky rotation for this frame: pivot px, angle
@@ -268,9 +269,6 @@ impl Part for Sky {
                     }
                     fill_circle(c, x, y, rad_s, col);
                 }
-                paint_galaxies(c, w, h, &mut r);
-                paint_asterisms(c, w, h, s);
-                paint_black_hole(c, w, h);
             // Polaris: the one star that never moves
             soft(c, px, py, 14.0 * s, hexa("#dfe6ff", 0.25));
             fill_circle(c, px, py, 2.4 * s, hexa("#ffffff", 1.0));
@@ -290,6 +288,26 @@ impl Part for Sky {
         paint.set_anti_alias(false);
         c.fill_path(&p, &paint);
         c.restore();
+    }
+}
+
+/// Fixed landmarks: far galaxies, constellations, the black hole.
+struct Landmarks {
+    cache: Cache,
+}
+impl Part for Landmarks {
+    fn resize(&mut self, _env: &Env) {
+        self.cache.invalidate();
+    }
+    fn step(&mut self, _env: &mut Env, _dt: f32) {}
+    fn draw(&mut self, c: &mut Cv, env: &Env) {
+        let (w, h, s) = (env.w, env.h, env.s);
+        self.cache.draw(c, |c| {
+            let mut r = Rng::new(2024);
+            paint_galaxies(c, w, h, &mut r);
+            paint_asterisms(c, w, h, s);
+            paint_black_hole(c, w, h);
+        });
     }
 }
 
@@ -337,9 +355,7 @@ impl Part for HoleSpot {
             return;
         }
         let k = 0.55 + 0.45 * (-self.a.cos()); // brighter on the approaching side
-        in_sky(c, env);
         blit_baked(c, img, x, y, rr * 0.45, rr * 0.2, k);
-        c.restore();
     }
 }
 
@@ -623,6 +639,7 @@ struct Train {
     from: (f32, f32),
     dir: (f32, f32),
     n: usize,
+    rows: usize,
     dur: f32,
 }
 impl Part for Train {
@@ -641,7 +658,8 @@ impl Part for Train {
             let ang = r.range(-0.35, 0.25) + if r.chance(0.5) { 0.0 } else { PI };
             self.dir = (ang.cos(), ang.sin() * 0.6);
             self.from = (if self.dir.0 > 0.0 { -0.05 } else { 1.05 }, r.range(0.12, 0.6));
-            self.n = 12 + (r.next() * 10.0) as usize;
+            self.n = 8 + (r.next() * 5.0) as usize;
+            self.rows = 3 + r.chance(0.5) as usize;
             self.dur = r.range(55.0, 80.0);
             self.t = 0.0;
         }
@@ -653,25 +671,79 @@ impl Part for Train {
         let img = *self.img.get_or_insert_with(|| {
             bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.25, hexa("#e6ecff", 0.5)), (1.0, hexa("#cfd8ff", 0.0))])
         });
-        let span = 1.25 + 0.03 * self.n as f32; // head travels this far (frac of w)
+        let (w, h, sc) = (env.w, env.h, env.s);
+        let gap = 0.028; // along track, frac of w
+        let span = 1.3 + gap * (self.n + self.rows) as f32;
         let head = self.t / self.dur * span;
-        let gap = 0.028;
-        let mut prev: Option<(f32, f32, f32)> = None;
-        for i in 0..self.n {
-            let d = head - i as f32 * gap;
-            let (x, y) = ((self.from.0 + self.dir.0 * d) * env.w, self.from.1 * env.h + self.dir.1 * d * env.w);
-            let on = d > 0.0 && x > -20.0 && x < env.w + 20.0;
-            // sunlit: each dot fades in a little after the one ahead
-            let a = if on { (d / 0.08).min(1.0) * (0.8 + 0.2 * (env.t * 0.9 + i as f32).sin().max(0.0)) } else { 0.0 };
-            if a > 0.01 {
-                blit_baked(c, img, x, y, 5.0 * env.s, 5.0 * env.s, a);
-                if let Some((x0, y0, a0)) = prev {
-                    let pulse = ((env.t * 1.3 - i as f32 * 0.35).sin() * 0.5 + 0.5).powi(6);
-                    line(c, x0, y0, x, y, 1.0 * env.s, hexa("#ff8fd0", 0.08 + 0.4 * pulse * a.min(a0)));
+        // unit track direction in px, and its normal for the row offset
+        let (dx, dy) = (self.dir.0 * w, self.dir.1 * w);
+        let dl = (dx * dx + dy * dy).sqrt();
+        let (ux, uy) = (dx / dl, dy / dl);
+        let (nx, ny) = (-uy, ux);
+        let row_gap = 0.045 * h;
+        // positions: rows side by side, each row staggered half a gap back
+        let mut pos: Vec<(f32, f32, f32)> = Vec::with_capacity(self.rows * self.n);
+        for row in 0..self.rows {
+            let off = row as f32 - (self.rows - 1) as f32 / 2.0;
+            for i in 0..self.n {
+                let d = head - (i as f32 + 0.5 * row as f32) * gap;
+                let along = d * w;
+                let x = self.from.0 * w + ux * along + nx * off * row_gap;
+                let y = self.from.1 * h + uy * along + ny * off * row_gap;
+                let on = d > 0.0 && x > -40.0 && x < w + 40.0 && y > -40.0 && y < h * 0.9;
+                let a = if on { (d / 0.06).min(1.0) * (0.8 + 0.2 * (env.t * 0.9 + (i + row * 7) as f32).sin().max(0.0)) } else { 0.0 };
+                pos.push((x, y, a));
+            }
+        }
+        let n = self.n;
+        let at = |row: usize, i: usize| pos[row * n + i];
+        // mesh: links along each row and across to the neighbour row
+        let mut links: Vec<(usize, usize)> = Vec::new();
+        for row in 0..self.rows {
+            for i in 0..n {
+                let k = row * n + i;
+                if i + 1 < n {
+                    links.push((k, k + 1));
                 }
-                prev = Some((x, y, a));
-            } else {
-                prev = None;
+                if row + 1 < self.rows {
+                    links.push((k, k + n));
+                }
+            }
+        }
+        for (li, &(p, q)) in links.iter().enumerate() {
+            let (a, b) = (pos[p], pos[q]);
+            let al = a.2.min(b.2);
+            if al < 0.02 {
+                continue;
+            }
+            let pulse = ((env.t * 1.1 + li as f32 * 0.73).sin() * 0.5 + 0.5).powi(8);
+            line(c, a.0, a.1, b.0, b.1, 1.0 * sc, hexa("#ff8fd0", (0.05 + 0.35 * pulse) * al));
+        }
+        // packets hopping across the mesh: each picks a new link every hop
+        let hop = 0.9;
+        for k in 0..(4 + self.rows * 2) {
+            let tt = env.t / hop + k as f32 * 0.37;
+            let step = tt.floor() as u32;
+            let mut hsh = step.wrapping_mul(2654435761).wrapping_add(k as u32 * 40503);
+            hsh ^= hsh >> 13;
+            let (p, q) = links[(hsh as usize) % links.len()];
+            let (a, b) = (pos[p], pos[q]);
+            let al = a.2.min(b.2);
+            if al < 0.05 {
+                continue;
+            }
+            let f = tt.fract();
+            let cross = q == p + n; // between rows: cyan, along a row: pink
+            let col = if cross { hexa("#8fe8ff", 0.5 * al) } else { hexa("#ff8fd0", 0.5 * al) };
+            line(c, a.0, a.1, b.0, b.1, 1.4 * sc, col);
+            blit_baked(c, img, a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f, 4.5 * sc, 4.5 * sc, al);
+        }
+        for row in 0..self.rows {
+            for i in 0..n {
+                let (x, y, a) = at(row, i);
+                if a > 0.01 {
+                    blit_baked(c, img, x, y, 5.0 * sc, 5.0 * sc, a);
+                }
             }
         }
     }
@@ -790,6 +862,7 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
     }
     let parts: Parts = vec![
         ("sky", Box::new(Sky { img: None, key: (0, 0) })),
+        ("landmarks", Box::new(Landmarks { cache: Cache::default() })),
         ("twinkle", Box::new(Twinkle { img: None, stars })),
         ("hole", Box::new(HoleSpot { img: None, a: 1.0 })),
         ("sats", Box::new({
@@ -797,7 +870,7 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
             let s = (0..11).map(|_| Sats::spawn(&mut rng, true)).collect();
             Sats { img: None, rng, s, link: None, wait: 4.0 }
         })),
-        ("train", Box::new(Train { img: None, rng: Rng::new(5), t: -1.0, wait: 20.0, from: (0.0, 0.0), dir: (1.0, 0.0), n: 0, dur: 1.0 })),
+        ("train", Box::new(Train { img: None, rng: Rng::new(5), t: -1.0, wait: 20.0, from: (0.0, 0.0), dir: (1.0, 0.0), n: 0, rows: 3, dur: 1.0 })),
         ("station", Box::new(Station { img: None, rng: Rng::new(8), t: -1.0, wait: 50.0, y0: 0.5, y1: 0.2, ltr: true, dur: 1.0 })),
         ("plane", Box::new(Plane { img: None, rng: Rng::new(12), t: -1.0, wait: 35.0, y: 0.6, ltr: true, dur: 1.0 })),
         ("meteor", Box::new(Meteor { rng: Rng::new(9), img: None, live: Vec::new(), wait: 4.0, shower: 40.0 })),
