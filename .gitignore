@@ -6,3 +6,4 @@ target/
 !engine/template/preview.png
 /tmp/
 *.bak_tray
+!docs/media/*.png
