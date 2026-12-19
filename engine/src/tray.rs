@@ -237,7 +237,7 @@ impl ksni::Tray for DynbTray {
         "dynb".into()
     }
     fn title(&self) -> String {
-        "dynb wallpaper".into()
+        "DynB wallpaper".into()
     }
     fn icon_name(&self) -> String {
         String::new()
@@ -249,7 +249,7 @@ impl ksni::Tray for DynbTray {
     fn tool_tip(&self) -> ToolTip {
         let p = self.sh.paused.load(Relaxed);
         ToolTip {
-            title: if p { "dynb (paused)".into() } else { "dynb".into() },
+            title: if p { "DynB (paused)".into() } else { "DynB".into() },
             description: format!("{}\nclick: pause/resume, right-click: menu", self.stats),
             ..Default::default()
         }
@@ -441,7 +441,7 @@ pub fn spawn(sh: Arc<Shared>) {
     std::thread::spawn(move || {
         let tray = DynbTray {
             sh: sh.clone(),
-            stats: "dynb: starting...".into(),
+            stats: "DynB: starting...".into(),
             installed: installed_presets(),
             usage: read_usage(),
             last_bench: read_last_bench(),
@@ -486,7 +486,7 @@ pub fn spawn(sh: Arc<Shared>) {
                 let v = sh.screen_fps.lock().map(|v| v.clone()).unwrap_or_default();
                 if v.is_empty() { "?".into() } else { v.iter().map(|f| format!("{f:.0}")).collect::<Vec<_>>().join("/") }
             };
-            let stats = format!("dynb v{} · CPU {cpu:.1}% of a core · RAM {} MB · drawn fps {fps}", env!("CARGO_PKG_VERSION"), read_rss_mb().unwrap_or(0));
+            let stats = format!("DynB v{} · CPU {cpu:.1}% of a core · RAM {} MB · drawn fps {fps}", env!("CARGO_PKG_VERSION"), read_rss_mb().unwrap_or(0));
             maybe_check_updates(&checking);
             let (installed, usage, last_bench, ahead) = (installed_presets(), read_usage(), read_last_bench(), { let u = read_update_cache(); (u.1, u.2) });
             let auto = get_setting("UPDATE").as_deref() != Some("off");

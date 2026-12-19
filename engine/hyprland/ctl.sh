@@ -23,7 +23,7 @@ rt="${XDG_RUNTIME_DIR:-/tmp}/dynb"; mkdir -p "$rt"
 cache="$HOME/.cache/dynb"; mkdir -p "$cache"
 target="${DYNB_TARGET:-$engine/target}"; bin="$target/release/dynb"
 # DYNB_TEST=1: never restart the wallpaper or pop notifications (scripted tests)
-note() { [ -z "$DYNB_TEST" ] && command -v notify-send >/dev/null && notify-send -a dynb "dynb" "$1"; echo "$1"; }
+note() { [ -z "$DYNB_TEST" ] && command -v notify-send >/dev/null && notify-send -a DynB "DynB" "$1"; echo "$1"; }
 die() { echo "$1" >&2; exit 1; }
 setkey() { sed -i "s/^$1=.*/$1=$2/" "$conf"; grep -q "^$1=" "$conf" || echo "$1=$2" >> "$conf"; }
 
@@ -269,7 +269,7 @@ update() {
     write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
   fi
   build || { note "Updated, but the build failed: see $rt/build.log"; return 1; }
-  note "dynb updated to v$(local_version)"
+  note "DynB updated to v$(local_version)"
   restart_if_running
 }
 
@@ -289,14 +289,14 @@ bg_version() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).g
 bench_live() {
   local secs="${1:-20}" pid t0 t1 tck r peak=0 sum=0 n=0 cpu last="" samples out
   pid=$(pgrep -x dynb | head -1)
-  [ -z "$pid" ] && { echo "dynb not running"; return 1; }
+  [ -z "$pid" ] && { echo "DynB not running"; return 1; }
   mkdir -p "$HOME/.local/state/dynb"
   samples=$(mktemp)
   tck=$(getconf CLK_TCK)
   t0=$(awk '{print $14+$15}' "/proc/$pid/stat")
   for _ in $(seq "$secs"); do
     sleep 1
-    [ -d "/proc/$pid" ] || { rm -f "$samples"; echo "dynb exited during benchmark"; return 1; }
+    [ -d "/proc/$pid" ] || { rm -f "$samples"; echo "DynB exited during benchmark"; return 1; }
     r=$(awk '/VmRSS/{print $2}' "/proc/$pid/status")
     sum=$((sum + r)); n=$((n + 1)); [ "$r" -gt "$peak" ] && peak=$r
     # one sample per new usage file (written every ~3 s)
@@ -329,7 +329,7 @@ bench_live() {
   rm -f "$samples"
   local line="$(date '+%F %H:%M') ${PRESET:-$DEFAULT_BG} @${FPS:-30}fps ${secs}s: CPU ${cpu}% RAM avg $(awk '$1=="rss_avg"{print $2}' "$out") MB peak $(awk '$1=="rss_peak"{print $2}' "$out") MB frame $(awk '$1=="total"{print $2}' "$out") ms"
   echo "$line" >> "$HOME/.local/state/dynb/bench.log"
-  command -v notify-send >/dev/null && notify-send -a dynb "dynb benchmark" "$line"
+  command -v notify-send >/dev/null && notify-send -a DynB "DynB benchmark" "$line"
   cat "$out"
 }
 # offline: DYNB_PROF render of ID (no compositor in the loop): 300 frames after 30 s of sim
@@ -367,12 +367,12 @@ for l in open(sys.argv[1]):
     elif f[0] in ("flush", "swap", "step", "total"): extra.append((f[0], f[1]))
     else: kv[f[0]] = l.split(None, 1)[1].strip() if len(f) > 1 else ""
 g = kv.get
-o = ["dynb benchmark — paste this to Claude to optimize", ""]
+o = ["DynB benchmark — paste this to Claude to optimize", ""]
 o.append(f"- date: {g('date','?')}")
 o.append(f"- mode: {g('mode','?')}")
 c = g("commit", "?")
 if g("commit_running") and g("commit_running") != c: c += f" (running build: {g('commit_running')})"
-o.append(f"- dynb: {g('version','?')}, commit {c}")
+o.append(f"- DynB: {g('version','?')}, commit {c}")
 o.append(f"- background: {g('background','?')}")
 o.append(f"- GPU: {g('gl_renderer','?')} | {g('gl_version','?')}")
 o.append(f"- outputs: {g('monitors','?')}")
@@ -388,7 +388,7 @@ print("\n".join(o))
 EOF
 )
   if command -v wl-copy >/dev/null; then printf '%s\n' "$out" | wl-copy; echo "copied"; else printf '%s\n' "$out"; fi
-  command -v notify-send >/dev/null && notify-send -a dynb "dynb" "Benchmark result copied (paste it to Claude)"
+  command -v notify-send >/dev/null && notify-send -a DynB "DynB" "Benchmark result copied (paste it to Claude)"
   return 0
 }
 
@@ -396,9 +396,9 @@ case "$1" in
   status)
     s=$(state)
     case $s in
-      running) stats; txt="󰸉 ${S_CPU}%"; tip="dynb: $PRESET, target ${FPS} fps\\n$S_LONG\\nclick pause, right-click menu" ;;
-      paused)  txt="󰏤"; tip="dynb paused — click resume, right-click menu" ;;
-      off)     txt="󰸉"; tip="dynb off — click start, right-click menu" ;;
+      running) stats; txt="󰸉 ${S_CPU}%"; tip="DynB: $PRESET, target ${FPS} fps\\n$S_LONG\\nclick pause, right-click menu" ;;
+      paused)  txt="󰏤"; tip="DynB paused — click resume, right-click menu" ;;
+      off)     txt="󰸉"; tip="DynB off — click start, right-click menu" ;;
     esac
     printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' "$txt" "$s" "$tip" ;;
   toggle) case $(state) in running|paused) toggle_pause ;; off) start ;; esac ;;
@@ -430,7 +430,7 @@ case "$1" in
     opts="$first\n󰑓  Restart\n󰓛  Stop\n󰔛  FPS 120\n󰔛  FPS 60\n󰔛  FPS 30 (lightest)\n󰓅  Benchmark: $S_LONG"
     for p in $(installed_ids) $(list_bg | awk '$3=="local"{print $2}'); do present "$p" && opts="$opts\n󰸉  Background: $p"; done
     opts="$opts\n󰚰  Update from GitHub"
-    pick=$(printf "$opts" | rofi -dmenu -i -p "dynb ($s, $PRESET, ${FPS} fps)")
+    pick=$(printf "$opts" | rofi -dmenu -i -p "DynB ($s, $PRESET, ${FPS} fps)")
     case "$pick" in
       *Pause|*Resume) toggle_pause ;; *Start) start ;;
       *Restart) "$0" restart ;; *Stop) stop ;;

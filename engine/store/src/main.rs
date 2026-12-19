@@ -659,7 +659,7 @@ impl eframe::App for Store {
         egui::Frame::new().fill(BG).inner_margin(16.0).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("dynb").size(26.0).strong().color(PINK));
+                ui.label(RichText::new("DynB").size(26.0).strong().color(PINK));
                 ui.label(RichText::new("background store").size(26.0).color(CYAN));
                 ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).size(13.0).color(DIM));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -697,7 +697,7 @@ impl eframe::App for Store {
 fn main() -> eframe::Result {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("dynb store")
+            .with_title("DynB Store")
             .with_app_id("dynb-store")
             .with_inner_size([760.0, 720.0])
             .with_min_inner_size([420.0, 400.0]),

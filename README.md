@@ -1,6 +1,6 @@
 <div align="center">
 
-# dynb
+# DynB
 
 **Dyn**amic **B**ackground: animated wallpapers for Hyprland, drawn natively in Rust. Pick a living alien-world city at early morning, a turning night sky over the mountains, or add your own.
 
@@ -79,7 +79,7 @@ Rules:
 - Build as my user, no sudo.
 - Do not edit my Hyprland config yourself: show me the exact exec-once line
   and where it goes, and wait for my OK.
-- Start dynb, then verify it with the checks in AGENTS.md
+- Start DynB, then verify it with the checks in AGENTS.md
   (layer present, tray icon present, `ctl.sh bench 10`) and show me the output.
 ```
 
@@ -113,7 +113,7 @@ Settings live in `~/.config/dynb/settings`.
 
 ## Updates
 
-dynb updates only from official releases, never from `main`. The tray (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it checks out that tag, rebuilds and restarts. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
+DynB updates only from official releases, never from `main`. The tray (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it checks out that tag, rebuilds and restarts. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
 
 Versions are `X.Y.Z`:
 
@@ -162,7 +162,7 @@ ctl.sh bench-copy    # copy the result to the clipboard as a Markdown table
 
 The tray's Usage menu (Run benchmark, Copy last result) and the store do the same. The result has CPU (% of one core), RAM, drawn fps and the cost of each scene part per frame. A history line goes to `~/.local/state/dynb/bench.log`.
 
-To optimise, paste the copied table into Claude (or another assistant) together with the background's `src/`, for example: "Here is my dynb benchmark. Which parts cost the most, and how can I make them cheaper without changing the look?" Lowering the FPS cap is the quickest win.
+To optimise, paste the copied table into Claude (or another assistant) together with the background's `src/`, for example: "Here is my DynB benchmark. Which parts cost the most, and how can I make them cheaper without changing the look?" Lowering the FPS cap is the quickest win.
 
 ## Requirements
 
