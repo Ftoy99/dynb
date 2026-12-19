@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # dynb control for Hyprland (CLI; the Waybar tray icon lives in the app itself).
-# Usage: ctl.sh status|toggle|start|stop|restart|pause|resume|menu|fps N|preset NAME|engine rust|qml|update
-# Settings live in ~/.config/dynb/settings (PRESET, FPS, SPEED, ENGINE=rust|qml); run.sh reads them.
+# Usage: ctl.sh status|toggle|start|stop|restart|pause|resume|menu|fps N|preset NAME|engine rust|qml|check|update|bench [secs]
+# Settings live in ~/.config/dynb/settings (PRESET, FPS, SPEED, ENGINE=rust|qml,
+# PRESETS=installed ids, UPDATE=engine|off); run.sh reads them.
 here="$(cd "$(dirname "$0")" && pwd)"
 conf="$HOME/.config/dynb/settings"
 mkdir -p "$(dirname "$conf")"
-[ -f "$conf" ] || printf 'PRESET=morning_city\nFPS=30\nSPEED=1\nENGINE=qml\n' > "$conf"
+[ -f "$conf" ] || printf 'PRESET=morning_city\nFPS=30\nSPEED=1\nENGINE=qml\nPRESETS=morning_city\nUPDATE=engine\n' > "$conf"
 . "$conf"
 grep -q "^ENGINE=" "$conf" || echo "ENGINE=qml" >> "$conf"
+grep -q "^PRESETS=" "$conf" || echo "PRESETS=morning_city" >> "$conf"
+grep -q "^UPDATE=" "$conf" || echo "UPDATE=engine" >> "$conf"
+rt="${XDG_RUNTIME_DIR:-/tmp}/dynb"
+cache="$HOME/.cache/dynb"
 [ -n "$ENGINE" ] || ENGINE=qml
 pat="^/usr/lib/qt6/bin/qml wallpaper.qml"
 refresh() { true; }  # tray icon updates itself
@@ -54,6 +59,77 @@ stats() {
   fps=${fps%/}
   S_CPU=$cpu; S_LONG="CPU ${cpu}% of a core · RAM $((r / 1024)) MB · drawn fps ${fps:-?}"
 }
+# engine update check: git fetch only, result in ~/.cache/dynb/update (read by the tray and the store)
+check() {
+  local repo="$here/.." br ahead=0 msg
+  mkdir -p "$cache"
+  br=$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)
+  if git -C "$repo" fetch -q origin "$br" 2>/dev/null; then
+    ahead=$(git -C "$repo" rev-list --count "HEAD..origin/$br" 2>/dev/null || echo 0)
+    if [ "$ahead" -gt 0 ]; then msg="update available: $ahead new commit(s) on origin/$br"; else msg="up to date"; fi
+  else
+    msg="check failed (offline?)"; ahead=0
+  fi
+  printf 'checked=%s\nahead=%s\nresult=%s\n' "$(date +%s)" "$ahead" "$msg" > "$cache/update"
+  echo "$msg"
+}
+# engine update: fast-forward the repo; run.sh rebuilds on start. Installed presets (PRESETS) are untouched.
+update() {
+  local repo="$here/.."
+  if git -C "$repo" pull --ff-only -q; then
+    printf 'checked=%s\nahead=0\nresult=%s\n' "$(date +%s)" "updated $(date '+%F %H:%M')" > "$cache/update"
+    command -v notify-send >/dev/null && notify-send "dynb" "Engine updated from GitHub"
+    echo "updated"
+  else
+    command -v notify-send >/dev/null && notify-send "dynb" "Update failed (local changes or offline)"
+    echo "update failed"; return 1
+  fi
+  [ "$(state)" != off ] && { stop; sleep 0.5; start; }
+  return 0
+}
+# read-only benchmark of the running rust wallpaper over N seconds
+bench() {
+  local secs="${1:-20}" pid t0 t1 tck i r peak=0 sum=0 n=0 cpu last="" samples out sum1 stamp
+  pid=$(pgrep -x dynb | head -1)
+  [ -z "$pid" ] && { echo "dynb (rust) not running"; return 1; }
+  mkdir -p "$rt" "$HOME/.local/state/dynb"
+  samples=$(mktemp)
+  tck=$(getconf CLK_TCK)
+  t0=$(awk '{print $14+$15}' "/proc/$pid/stat")
+  for i in $(seq "$secs"); do
+    sleep 1
+    [ -d "/proc/$pid" ] || { rm -f "$samples"; echo "dynb exited during benchmark"; return 1; }
+    r=$(awk '/VmRSS/{print $2}' "/proc/$pid/status")
+    sum=$((sum + r)); n=$((n + 1)); [ "$r" -gt "$peak" ] && peak=$r
+    # one sample per new usage file (written every ~3 s)
+    if [ -f "$rt/usage" ] && [ "$(stat -c %Y "$rt/usage")" != "$last" ]; then
+      last=$(stat -c %Y "$rt/usage"); cat "$rt/usage" >> "$samples"; echo "--" >> "$samples"
+    fi
+  done
+  t1=$(awk '{print $14+$15}' "/proc/$pid/stat")
+  cpu=$(awk -v a="$t0" -v b="$t1" -v k="$tck" -v s="$secs" 'BEGIN{printf "%.1f", (b-a)/k/s*100}')
+  stamp=$(date '+%F %H:%M')
+  out="$rt/bench.txt"
+  {
+    echo "date $stamp"
+    echo "secs $secs"
+    echo "preset ${PRESET:-morning_city}"
+    echo "target_fps ${FPS:-30}"
+    echo "cpu $cpu"
+    echo "rss_avg $((sum / n / 1024))"
+    echo "rss_peak $((peak / 1024))"
+    # fps: last sample; parts/total/flush/step: averaged over all samples
+    awk '$1=="fps"{f=$2} END{print "fps " (f==""?"?":f)}' "$samples"
+    awk '$1=="--"||$1=="fps"{next} {k=$1; if(NF<3) x[k]=1; gsub("%","",$3); ms[k]+=$2; sh[k]+=$3; c[k]++}
+      END{for(k in ms){ if(x[k]) printf "%s %.3f\n", k, ms[k]/c[k];
+                         else printf "part %s %.3f %.1f\n", k, ms[k]/c[k], sh[k]/c[k] }}' "$samples" | sort -k1,1 -k3,3nr
+  } > "$out"
+  rm -f "$samples"
+  sum1="$stamp ${PRESET:-morning_city} @${FPS:-30}fps ${secs}s: CPU ${cpu}% RAM avg $(awk '$1=="rss_avg"{print $2}' "$out") MB peak $(awk '$1=="rss_peak"{print $2}' "$out") MB fps $(awk '$1=="fps"{print $2}' "$out") frame $(awk '$1=="total"{print $2}' "$out") ms"
+  echo "$sum1" >> "$HOME/.local/state/dynb/bench.log"
+  command -v notify-send >/dev/null && notify-send "dynb benchmark" "$sum1"
+  cat "$out"
+}
 case "$1" in
   status)
     s=$(state)
@@ -73,7 +149,9 @@ case "$1" in
   engine) setkey ENGINE "$2"; [ "$(state)" != off ] && { stop; sleep 0.5; start; } ;;
   fps) setkey FPS "$2"; [ "$(state)" != off ] && { stop; sleep 0.5; start; } ;;
   preset) setkey PRESET "$2"; [ "$(state)" != off ] && { stop; sleep 0.5; start; } ;;
-  update) git -C "$here/.." pull --ff-only -q && notify-send "dynb" "Updated from GitHub" ; [ "$(state)" != off ] && { stop; sleep 0.5; start; } ;;
+  check) check ;;
+  update) update ;;
+  bench) bench "$2" ;;
   menu)
     s=$(state)
     case $s in running) first="󰏤  Pause" ;; paused) first="󰐊  Resume" ;; off) first="󰐊  Start" ;; esac
@@ -91,5 +169,5 @@ case "$1" in
       *"Preset: "*) "$0" preset "${pick##*Preset: }" ;;
       *Update*) "$0" update ;;
     esac ;;
-  *) echo "usage: $0 status|toggle|start|stop|restart|pause|resume|menu|fps N|preset NAME|engine rust|qml|update"; exit 1 ;;
+  *) echo "usage: $0 status|toggle|start|stop|restart|pause|resume|menu|fps N|preset NAME|engine rust|qml|check|update|bench [secs]"; exit 1 ;;
 esac

@@ -1,0 +1,15 @@
+[package]
+name = "dynb-store"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "dynb-store"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "wayland", "default_fonts"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+ureq = "3.6.0"

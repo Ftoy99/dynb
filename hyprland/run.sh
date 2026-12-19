@@ -11,8 +11,8 @@ pkill -x dynb 2>/dev/null
 app="$here/../app"; bin="$app/target/release/dynb"
 if [ -z "$ENGINE" ]; then [ -x "$bin" ] && ENGINE=rust || ENGINE=qml; fi
 if [ "$ENGINE" = rust ]; then
-  # rebuild when the binary is missing or older than any source
-  if [ ! -x "$bin" ] || [ -n "$(find "$app/src" "$app/Cargo.toml" -newer "$bin" -print -quit 2>/dev/null)" ]; then
+  # rebuild (wallpaper + dynb-store) when the binary is missing or older than any source
+  if [ ! -x "$bin" ] || [ -n "$(find "$app/src" "$app/store/src" "$app/Cargo.toml" "$app/store/Cargo.toml" -newer "$bin" -print -quit 2>/dev/null)" ]; then
     (cd "$app" && cargo build --release -q) >"$logdir/build.log" 2>&1
   fi
   if [ -x "$bin" ]; then

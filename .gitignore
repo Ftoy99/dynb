@@ -4,3 +4,4 @@
 /tmp/
 app/target/
 *.bak_tray
+!presets/*/thumb.png

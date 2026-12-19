@@ -12,12 +12,15 @@ use std::{
 
 use ksni::{
     blocking::TrayMethods,
-    menu::{RadioGroup, RadioItem, StandardItem, SubMenu},
+    menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu},
     Icon, MenuItem, ToolTip,
 };
 
 pub const FPS_CHOICES: [u32; 6] = [60, 30, 20, 12, 10, 5];
-pub const PRESETS: [&str; 1] = ["morning_city"];
+/// Built-in preset, always installed.
+pub const DEFAULT_PRESET: &str = "morning_city";
+/// Engine update check interval (git fetch only).
+const CHECK_EVERY_SECS: u64 = 6 * 3600;
 
 /// State shared between the render loop and the tray thread.
 pub struct Shared {
@@ -32,6 +35,68 @@ pub struct Shared {
 pub fn settings_path() -> std::path::PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     std::path::PathBuf::from(home).join(".config/dynb/settings")
+}
+
+pub fn get_setting(key: &str) -> Option<String> {
+    let s = std::fs::read_to_string(settings_path()).ok()?;
+    s.lines().rev().find_map(|l| l.strip_prefix(&format!("{key}=")).map(|v| v.trim().to_string()))
+}
+
+/// Installed presets (settings `PRESETS=a,b`), default always first.
+pub fn installed_presets() -> Vec<String> {
+    let mut v = vec![DEFAULT_PRESET.to_string()];
+    for p in get_setting("PRESETS").unwrap_or_default().split(',') {
+        let p = p.trim();
+        if !p.is_empty() && !v.iter().any(|x| x == p) {
+            v.push(p.to_string());
+        }
+    }
+    v
+}
+
+fn home() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+}
+
+fn runtime_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into())).join("dynb")
+}
+
+/// Last engine update check written by `ctl.sh check`: (checked epoch, commits ahead, message).
+fn read_update_cache() -> (u64, u32, String) {
+    let s = std::fs::read_to_string(home().join(".cache/dynb/update")).unwrap_or_default();
+    let get = |k: &str| s.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
+    (get("checked").parse().unwrap_or(0), get("ahead").parse().unwrap_or(0), get("result"))
+}
+
+/// Usage submenu lines from the render loop's `usage` file (total first, flush/step last).
+fn read_usage() -> Vec<String> {
+    let Ok(s) = std::fs::read_to_string(runtime_dir().join("usage")) else {
+        return vec!["no data yet".into()];
+    };
+    let (mut top, mut parts, mut bottom) = (vec![], vec![], vec![]);
+    for l in s.lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        match f.as_slice() {
+            ["total", ms, ..] => top.push(format!("total   {ms} ms / frame")),
+            ["fps", v, ..] => top.push(format!("drawn fps   {v}")),
+            [k, ms] => bottom.push(format!("{k}   {ms} ms")),
+            [k, ms, sh, ..] => parts.push(format!("{k}   {ms} ms  {}%", sh.trim_end_matches('%'))),
+            _ => {}
+        }
+    }
+    if top.is_empty() && parts.is_empty() && bottom.is_empty() {
+        return vec!["no data yet".into()];
+    }
+    top.into_iter().chain(parts).chain(bottom).collect()
+}
+
+/// Last line of the benchmark log written by `ctl.sh bench`.
+fn read_last_bench() -> String {
+    std::fs::read_to_string(home().join(".local/state/dynb/bench.log"))
+        .ok()
+        .and_then(|s| s.lines().last().map(|l| l.to_string()))
+        .unwrap_or_else(|| "no benchmark yet".into())
 }
 
 /// Same KEY=value format ctl.sh/run.sh use.
@@ -129,6 +194,12 @@ fn pixmap(size: i32, paused: bool) -> Icon {
 struct DynbTray {
     sh: Arc<Shared>,
     stats: String,
+    installed: Vec<String>,
+    usage: Vec<String>,
+    last_bench: String,
+    /// commits ahead on origin found by the last check
+    update_ahead: u32,
+    auto_check: bool,
 }
 
 impl DynbTray {
@@ -168,8 +239,23 @@ impl ksni::Tray for DynbTray {
         let fps = self.sh.fps.load(Relaxed);
         let cur_preset = self.sh.preset.lock().map(|p| p.clone()).unwrap_or_default();
         let sel_fps = FPS_CHOICES.iter().position(|&f| f == fps).unwrap_or(usize::MAX);
-        let sel_preset = PRESETS.iter().position(|&p| p == cur_preset).unwrap_or(usize::MAX);
-        vec![
+        let sel_preset = self.installed.iter().position(|p| *p == cur_preset).unwrap_or(usize::MAX);
+        let mut usage: Vec<MenuItem<Self>> = self
+            .usage
+            .iter()
+            .map(|l| StandardItem { label: l.clone(), enabled: false, ..Default::default() }.into())
+            .collect();
+        usage.push(MenuItem::Separator);
+        usage.push(
+            StandardItem {
+                label: "Run benchmark (20 s)".into(),
+                activate: Box::new(|_: &mut Self| ctl_detached("bench 20")),
+                ..Default::default()
+            }
+            .into(),
+        );
+        usage.push(StandardItem { label: format!("last: {}", self.last_bench), enabled: false, ..Default::default() }.into());
+        let mut items: Vec<MenuItem<Self>> = vec![
             StandardItem { label: self.stats.clone(), enabled: false, ..Default::default() }.into(),
             MenuItem::Separator,
             StandardItem {
@@ -202,16 +288,23 @@ impl ksni::Tray for DynbTray {
                 submenu: vec![RadioGroup {
                     selected: sel_preset,
                     select: Box::new(|t: &mut Self, i| {
-                        if let Some(p) = PRESETS.get(i) {
-                            if t.sh.preset.lock().map(|c| *c != *p).unwrap_or(false) {
-                                set_setting("PRESET", p);
+                        if let Some(p) = t.installed.get(i).cloned() {
+                            if t.sh.preset.lock().map(|c| *c != p).unwrap_or(false) {
+                                set_setting("PRESET", &p);
                                 restart_script("");
                             }
                         }
                     }),
-                    options: PRESETS.iter().map(|p| RadioItem { label: p.to_string(), ..Default::default() }).collect(),
+                    options: self.installed.iter().map(|p| RadioItem { label: p.clone(), ..Default::default() }).collect(),
                 }
                 .into()],
+                ..Default::default()
+            }
+            .into(),
+            SubMenu { label: "Usage".into(), submenu: usage, ..Default::default() }.into(),
+            StandardItem {
+                label: "Store…".into(),
+                activate: Box::new(|_: &mut Self| launch_store()),
                 ..Default::default()
             }
             .into(),
@@ -222,15 +315,19 @@ impl ksni::Tray for DynbTray {
                 ..Default::default()
             }
             .into(),
-            StandardItem {
-                label: "Update from GitHub".into(),
-                activate: Box::new(|_: &mut Self| {
-                    let r = repo_dir();
-                    restart_script(&format!(
-                        "git -C '{}' pull --ff-only -q && notify-send dynb 'Updated from GitHub'; ",
-                        r.display()
-                    ))
+            CheckmarkItem {
+                label: "Auto-check for updates".into(),
+                checked: self.auto_check,
+                activate: Box::new(|t: &mut Self| {
+                    t.auto_check = !t.auto_check;
+                    set_setting("UPDATE", if t.auto_check { "engine" } else { "off" });
                 }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Update engine now".into(),
+                activate: Box::new(|_: &mut Self| ctl_detached("update")),
                 ..Default::default()
             }
             .into(),
@@ -240,7 +337,20 @@ impl ksni::Tray for DynbTray {
                 ..Default::default()
             }
             .into(),
-        ]
+        ];
+        if self.update_ahead > 0 {
+            let at = items.len() - 3;
+            items.insert(
+                at,
+                StandardItem {
+                    label: format!("Update available ({} new commits)", self.update_ahead),
+                    activate: Box::new(|_: &mut Self| ctl_detached("update")),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        items
     }
 }
 
@@ -248,6 +358,39 @@ impl ksni::Tray for DynbTray {
 fn restart_script(prefix: &str) {
     let ctl = repo_dir().join("hyprland/ctl.sh");
     detached(&format!("sleep 0.2; {prefix}'{}' restart", ctl.display()));
+}
+
+/// `ctl.sh <args>`, detached (survives a restart of this process).
+fn ctl_detached(args: &str) {
+    let ctl = repo_dir().join("hyprland/ctl.sh");
+    detached(&format!("'{}' {args}", ctl.display()));
+}
+
+/// Open the preset store window (separate process, own RAM).
+fn launch_store() {
+    let exe = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("dynb-store")));
+    match exe {
+        Some(p) if p.exists() => detached(&format!("'{}'", p.display())),
+        _ => detached("notify-send dynb 'dynb-store not built: run cargo build --release in app/'"),
+    }
+}
+
+/// Engine update check (git fetch via ctl.sh) when auto-check is on and the last one is >= 6 h old.
+fn maybe_check_updates(checking: &Arc<AtomicBool>) {
+    if get_setting("UPDATE").as_deref() == Some("off") || checking.load(Relaxed) {
+        return;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if now.saturating_sub(read_update_cache().0) < CHECK_EVERY_SECS {
+        return;
+    }
+    checking.store(true, Relaxed);
+    let c = checking.clone();
+    std::thread::spawn(move || {
+        let ctl = repo_dir().join("hyprland/ctl.sh");
+        let _ = Command::new(ctl).arg("check").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        c.store(false, Relaxed);
+    });
 }
 
 fn read_cpu_ticks() -> Option<u64> {
@@ -267,7 +410,16 @@ fn read_rss_mb() -> Option<u64> {
 /// Start the tray thread. Never fails the app: no watcher/dbus just means no tray.
 pub fn spawn(sh: Arc<Shared>) {
     std::thread::spawn(move || {
-        let tray = DynbTray { sh: sh.clone(), stats: "dynb: starting...".into() };
+        let tray = DynbTray {
+            sh: sh.clone(),
+            stats: "dynb: starting...".into(),
+            installed: installed_presets(),
+            usage: read_usage(),
+            last_bench: read_last_bench(),
+            update_ahead: read_update_cache().1,
+            auto_check: get_setting("UPDATE").as_deref() != Some("off"),
+        };
+        let checking = Arc::new(AtomicBool::new(false));
         let handle = match tray.spawn() {
             Ok(h) => h,
             Err(e) => {
@@ -306,7 +458,17 @@ pub fn spawn(sh: Arc<Shared>) {
                 if v.is_empty() { "?".into() } else { v.iter().map(|f| format!("{f:.0}")).collect::<Vec<_>>().join("/") }
             };
             let stats = format!("CPU {cpu:.1}% of a core · RAM {} MB · drawn fps {fps}", read_rss_mb().unwrap_or(0));
-            handle.update(|t: &mut DynbTray| t.stats = stats);
+            maybe_check_updates(&checking);
+            let (installed, usage, last_bench, ahead) = (installed_presets(), read_usage(), read_last_bench(), read_update_cache().1);
+            let auto = get_setting("UPDATE").as_deref() != Some("off");
+            handle.update(|t: &mut DynbTray| {
+                t.stats = stats;
+                t.installed = installed;
+                t.usage = usage;
+                t.last_bench = last_bench;
+                t.update_ahead = ahead;
+                t.auto_check = auto;
+            });
         }
     });
 }
