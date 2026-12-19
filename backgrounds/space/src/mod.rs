@@ -206,34 +206,12 @@ impl Part for Sky {
             p.rect(0.0, 0.0, w, h);
             c.fill_path(&p, &Paint::linear_gradient(0.0, 0.0, 0.0, h, hexa("#03040b", 1.0), hexa("#0b0f24", 1.0)));
             let mut r = Rng::new(1977);
-            let diag = (w * w + h * h).sqrt();
-            // Milky Way: many faint wide puffs along the band, brighter core region
-            for _ in 0..2200 {
-                let u = r.next();
-                let off = (r.next() + r.next() + r.next() - 1.5) * 0.11;
-                let (x, y) = (u * w, (band_y(u) + off) * h);
-                let core = (-((u - 0.62) * 3.2).powi(2)).exp();
-                let rad = r.range(0.012, 0.05) * diag * (0.6 + 0.6 * core);
-                let tint = if r.next() < 0.3 { "#d9c8ff" } else if r.next() < 0.5 { "#ffe6d0" } else { "#c8d4ff" };
-                soft(c, x, y, rad, hexa(tint, (0.006 + 0.014 * core) * (1.0 - off.abs() * 4.0).max(0.15)));
-            }
-            // dense unresolved star haze in the band
-            for _ in 0..26000 {
+            // Milky Way as resolved stars only: a denser band of tiny points
+            for _ in 0..14000 {
                 let u = r.next();
                 let off = (r.next() + r.next() + r.next() - 1.5) * 0.08;
                 let (x, y) = (u * w, (band_y(u) + off) * h);
-                fill_circle(c, x, y, 0.45 * s.max(0.6), hexa("#e8e6ff", 0.05 + 0.2 * r.next() * r.next()));
-            }
-            // dark dust lanes down the middle of the band
-            for _ in 0..900 {
-                let u = r.next();
-                let off = (r.next() - 0.5) * 0.03 + 0.012 * (u * 17.0).sin() + 0.006 * (u * 43.0).sin();
-                // broken up, not one continuous rift
-                if (u * 9.0).sin() + 0.7 * (u * 23.0 + 1.3).sin() < 0.4 {
-                    continue;
-                }
-                let (x, y) = (u * w, (band_y(u) + off) * h);
-                soft(c, x, y, r.range(0.004, 0.012) * diag, hexa("#03040b", 0.06));
+                fill_circle(c, x, y, 0.5 * s.max(0.6), hexa("#e8e6ff", 0.08 + 0.35 * r.next() * r.next()));
             }
             // field stars: many faint, few bright (rough power law)
             for _ in 0..7000 {
