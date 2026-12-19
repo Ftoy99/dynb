@@ -11,7 +11,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Version from tag
         id: ver
@@ -22,6 +22,12 @@ jobs:
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           # suffix (v1.1.0-rc.1) = prerelease; the in-app updater ignores those
           case "$ver" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
+
+      # installed apps refuse unsigned tags, so never publish one
+      - name: Tag is signed with the release key
+        run: |
+          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          engine/hyprland/ctl.sh verify "$GITHUB_REF_NAME"
 
       - name: Release notes from CHANGELOG
         run: |
@@ -42,9 +48,11 @@ jobs:
             pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
             libgl-dev libdbus-1-dev libfontconfig-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: engine
 
@@ -85,7 +93,7 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: dynb ${{ steps.ver.outputs.tag }}

@@ -32,9 +32,9 @@ If something is missing, tell the user the package names. Typical:
 
 | Distro | Command |
 |---|---|
-| Arch | `sudo pacman -S --needed rust git curl wl-clipboard libnotify wayland libxkbcommon mesa pkgconf` |
-| Debian/Ubuntu | `sudo apt install git curl wl-clipboard libnotify-bin libwayland-dev libxkbcommon-dev libegl-dev libgles-dev pkg-config` plus Rust from rustup |
-| Fedora | `sudo dnf install rust cargo git curl wl-clipboard libnotify wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGLES-devel pkgconf-pkg-config` |
+| Arch | `sudo pacman -S --needed rust git curl openssh wl-clipboard libnotify wayland libxkbcommon mesa pkgconf` |
+| Debian/Ubuntu | `sudo apt install git curl openssh-client wl-clipboard libnotify-bin libwayland-dev libxkbcommon-dev libegl-dev libgles-dev pkg-config` plus Rust from rustup |
+| Fedora | `sudo dnf install rust cargo git curl openssh wl-clipboard libnotify wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGLES-devel pkgconf-pkg-config` |
 
 A system tray host (for example Waybar with the `tray` module) is needed to see the tray icon. Check: `pgrep -x waybar` or ask the user what bar they use.
 
@@ -124,7 +124,7 @@ Report to the user: the tag installed, the `bench` output (cpu, rss_avg, fps), a
 ~/dynb/engine/hyprland/ctl.sh update
 ```
 
-Moves to the latest release tag, rebuilds and restarts. Never `git pull` main.
+Moves to the latest release tag (refused if it is not signed with the DynB release key), rebuilds and restarts. Never `git pull` main.
 
 ## Uninstall
 

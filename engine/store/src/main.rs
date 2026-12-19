@@ -208,6 +208,13 @@ fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+/// Cache file name of a preview. The version is free text from the catalogue, so anything
+/// that could leave the cache folder (slashes) or is odd in a file name becomes `_`.
+fn preview_file(id: &str, version: &str) -> String {
+    let v: String = version.chars().take(32).map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
+    format!("{id}-{v}.png")
+}
+
 /// Background folders checked out in the local repo (manifest + src/mod.rs).
 fn local_folders() -> Vec<Preset> {
     let mut v = vec![];
@@ -263,7 +270,7 @@ fn fetch_catalogue() -> Catalogue {
             std::fs::read(&local).ok()
         } else {
             // cached per id + version; only the preview is fetched, never code or assets
-            let cached = cache.join(format!("{}-{}.png", p.id, p.version));
+            let cached = cache.join(preview_file(&p.id, &p.version));
             std::fs::read(&cached)
                 .ok()
                 .or_else(|| {
@@ -713,4 +720,16 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("dynb-store", opts, Box::new(|cc| Ok(Box::new(Store::new(cc)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_file;
+
+    #[test]
+    fn preview_file_stays_in_cache() {
+        assert_eq!(preview_file("space", "1.0.0-rc.1"), "space-1.0.0-rc.1.png");
+        assert_eq!(preview_file("x", "/../../../.bashrc"), "x-_.._.._.._.bashrc.png");
+        assert_eq!(preview_file("x", "a\\b\0"), "x-a_b_.png");
+    }
 }

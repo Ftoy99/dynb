@@ -136,7 +136,7 @@ Settings live in `~/.config/dynb/settings`.
 
 ## Updates
 
-DynB updates only from official releases, never from `main`. The tray (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it checks out that tag, rebuilds and restarts. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
+DynB updates only from official releases, never from `main`. The tray (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it verifies that the tag is signed with the DynB release key, checks it out, rebuilds and restarts. A tag with a bad signature is refused. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
 
 Versions are `X.Y.Z`:
 
@@ -192,7 +192,7 @@ To optimise, paste the copied table into Claude (or another assistant) together 
 - Hyprland, or another wlroots-based Wayland compositor with `wlr-layer-shell`
 - A GPU with OpenGL ES 2/3 (EGL)
 - Rust toolchain (stable `cargo`), to build
-- `git`, `curl`
+- `git`, `curl`, `ssh-keygen` (openssh, verifies updates)
 - `wl-clipboard` (benchmark copy), `libnotify` (`notify-send`)
 - A system tray host (for example Waybar's tray module) for the tray icon
 

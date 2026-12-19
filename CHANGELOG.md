@@ -4,6 +4,11 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Security
+- Updates are installed only if the release tag is signed with the DynB release key. Needs `ssh-keygen` (openssh). `ctl.sh verify TAG` checks a tag by hand.
+- Store: the version text of a background can no longer put the cached preview outside the cache folder.
+- CI and release workflows pin third-party actions to commit hashes.
+
 ## [1.0.0] - 2026-12-19
 
 First release.

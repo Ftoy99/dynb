@@ -6,7 +6,7 @@
 usage="usage: ctl.sh <command>
   wallpaper:   status | toggle | start | stop | restart | pause | resume | menu | fps N | use ID
   backgrounds: list | install ID | remove ID | new ID [\"Name\"] | preview ID [secs] | thumb ID | index
-  engine:      check | update | build [--if-stale] | migrate | full
+  engine:      check | update | verify TAG | build [--if-stale] | migrate | full
   benchmark:   bench [secs]   (running wallpaper, live)
                bench ID       (offline PROF: 300 frames at the biggest output size)
                bench-copy     (last result as markdown -> clipboard, for Claude)"
@@ -232,6 +232,25 @@ local_version() {
   [ -z "$v" ] && v=$(sed -n 's/^version = "\(.*\)"/\1/p' "$engine/Cargo.toml" 2>/dev/null | head -1)
   echo "${v#v}"
 }
+# Public key(s) that sign release tags, one per line. The private key is not on GitHub, so a
+# taken-over account cannot push an update that installed copies accept.
+RELEASE_KEYS="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIbYK5YOELZhhY7FHU/8x8rd5l+OLv1H3U96++rydh+N"
+# verify_tag TAG: check the signature of a local tag, print the commit it signs.
+# Fails on lightweight, unsigned, wrong-key or renamed tags.
+verify_tag() (
+  command -v ssh-keygen >/dev/null || { echo "ssh-keygen not found: install openssh to verify updates" >&2; exit 1; }
+  d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT
+  git -C "$repo" cat-file tag "refs/tags/$1" > "$d/raw" 2>/dev/null || { echo "$1 is not a signed tag" >&2; exit 1; }
+  awk -v p="$d/payload" -v s="$d/sig" '/^-----BEGIN SSH SIGNATURE-----$/{on=1} {print > (on ? s : p)}' "$d/raw"
+  [ -s "$d/sig" ] && [ -s "$d/payload" ] || { echo "$1 is not signed" >&2; exit 1; }
+  printf '%s\n' "$RELEASE_KEYS" | sed 's/^/dynb-release namespaces="git" /' > "$d/keys"
+  ssh-keygen -Y verify -f "$d/keys" -I dynb-release -n git -s "$d/sig" < "$d/payload" >/dev/null 2>&1 \
+    || { echo "$1 is not signed with the DynB release key" >&2; exit 1; }
+  # the signed name must match too: an old signed tag cannot be republished as a newer version
+  awk -v t="$1" '/^$/{exit} $1=="object"{o=$2} $1=="type"{y=$2} $1=="tag"{n=$2}
+    END{ if(y!="commit" || n!=t || o=="") exit 1; print o }' "$d/payload" \
+    || { echo "$1: signed content does not match the tag name" >&2; exit 1; }
+)
 # newest published (non-prerelease) release tag, e.g. v1.2.0; empty when there is none
 # (sets HTTP: 200 found, 404 no release yet, 000 offline)
 latest_tag() {
@@ -262,11 +281,11 @@ check() {
   else msg="check failed (offline?)"; fi
   write_update "$ahead" "$tag" "$msg"; echo "$msg"
 }
-# release: check out the newest release tag (detached; the sparse set stays);
-# CHANNEL=main: fast-forward main. Rebuild + restart either way.
+# release: check out the newest release tag if its signature is good (detached; the sparse set stays);
+# CHANNEL=main: fast-forward main (dev machines, no signature check). Rebuild + restart either way.
 update() {
   pkg_only
-  local tag cur
+  local tag cur commit
   if [ "$CHANNEL" = main ]; then
     git -C "$repo" checkout -q main 2>/dev/null
     git -C "$repo" pull --ff-only -q origin main || { note "Update failed (local changes or offline)"; return 1; }
@@ -276,7 +295,8 @@ update() {
     [ -z "$tag" ] && { echo "no release"; return 1; }
     newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; return 0; }
     git -C "$repo" fetch -q --tags origin || { note "Update failed (offline?)"; return 1; }
-    git -C "$repo" -c advice.detachedHead=false checkout -q "$tag" || { note "Update failed (local changes?)"; return 1; }
+    commit=$(verify_tag "$tag") || { write_update 0 "$tag" "$tag refused: bad signature"; note "Update refused: $tag is not signed with the DynB release key. Nothing was changed."; return 1; }
+    git -C "$repo" checkout -q --detach "$commit" || { note "Update failed (local changes?)"; return 1; }
     write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
   fi
   build || { note "Updated, but the build failed: see $rt/build.log"; return 1; }
@@ -429,6 +449,7 @@ case "$1" in
   index) index_bg ;;
   check) check ;;
   update) update ;;
+  verify) verify_tag "$2" ;;
   build) build "$2" ;;
   migrate) migrate ;;
   full) full ;;

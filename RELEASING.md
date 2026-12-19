@@ -2,6 +2,17 @@
 
 Versions are `X.Y.Z`. Fixes bump `Z` (`1.0.1`), features or larger changes bump `Y` (`1.1.0`), breaking changes bump `X`.
 
+## Signing key (once per machine)
+
+Installed apps only accept release tags signed with the release key; its public half is `RELEASE_KEYS` in `engine/hyprland/ctl.sh`. The private key stays off GitHub (not in the repo, not in Actions secrets). Back it up: without it, installed copies refuse every later update and must be reinstalled.
+
+```sh
+git config gpg.format ssh
+git config user.signingkey ~/.ssh/dynb_release_signing.pub
+```
+
+To change the key, add the new public key as a second line in `RELEASE_KEYS`, ship that in a release signed with the old key, then sign with the new one.
+
 ## Steps
 
 1. Bump `version` in `engine/Cargo.toml` (crate `dynb`) and `engine/store/Cargo.toml` (crate `dynb-store`) to the same `X.Y.Z`. Run `cargo build` in `engine/` so `Cargo.lock` follows.
@@ -9,10 +20,11 @@ Versions are `X.Y.Z`. Fixes bump `Z` (`1.0.1`), features or larger changes bump 
 3. Commit on `main`: `git commit -am "Release vX.Y.Z"`.
 4. Tag and push:
    ```sh
-   git tag -a vX.Y.Z -m "vX.Y.Z"
+   git tag -s vX.Y.Z -m "vX.Y.Z"
+   engine/hyprland/ctl.sh verify vX.Y.Z    # prints the commit when the signature is good
    git push origin main vX.Y.Z
    ```
-5. `.github/workflows/release.yml` runs on the tag: checks the tag matches the Cargo versions, builds, packages `dynb-vX.Y.Z-linux-x86_64.tar.gz` and publishes the GitHub Release with the notes from that CHANGELOG section.
+5. `.github/workflows/release.yml` runs on the tag: checks the tag signature and that the tag matches the Cargo versions, builds, packages `dynb-vX.Y.Z-linux-x86_64.tar.gz` and publishes the GitHub Release with the notes from that CHANGELOG section.
 
 A tag with a suffix (`v1.1.0-rc.1`) is published as a prerelease; installed apps ignore it.
 
@@ -20,5 +32,5 @@ A tag with a suffix (`v1.1.0-rc.1`) is published as a prerelease; installed apps
 
 - The tray (at most every 6 h, when "Auto-check for updates" is on) and the store's "Check now" run `ctl.sh check`, which calls `https://api.github.com/repos/Ftoy99/dynb/releases/latest`. That endpoint returns only the newest published, non-draft, non-prerelease release.
 - If its `tag_name` is newer than the installed tag (`git describe --tags`), the tray shows "Update available (vX.Y.Z)".
-- `ctl.sh update` fetches that tag, checks it out, rebuilds in `engine/` and restarts. It never pulls `main`. Installed backgrounds and `~/.config/dynb/settings` are kept.
+- `ctl.sh update` fetches that tag, verifies its signature (refuses and changes nothing if it is bad), checks it out, rebuilds in `engine/` and restarts. It never pulls `main`. Installed backgrounds and `~/.config/dynb/settings` are kept.
 - So nothing reaches users until a tag is pushed and the Release is published.
