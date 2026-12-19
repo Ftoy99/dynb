@@ -85,6 +85,12 @@ struct App {
     screens: Vec<Screen>,
     cfg: Config,
     exit: bool,
+    /// usage readout: seconds summed over outputs since the last write
+    u_step: f64,
+    u_flush: f64,
+    u_swap: f64,
+    /// render ticks that drew at least one output
+    u_ticks: u32,
 }
 
 #[derive(Clone)]
@@ -210,6 +216,7 @@ impl App {
 
     fn render(&mut self, dt: f32, qh: &QueueHandle<Self>) {
         let gl = &self.gl;
+        let mut drew = false;
         for s in self.screens.iter_mut() {
             if !s.configured || !s.frame_ok {
                 // still step the sim so a re-shown screen is current
@@ -221,18 +228,70 @@ impl App {
             let (Some(es), Some(canvas), Some(world)) = (s.egl_surface, s.canvas.as_mut(), s.world.as_mut()) else {
                 continue;
             };
+            let t0 = Instant::now();
             world.step(dt);
+            let t1 = Instant::now();
             if gl.egl.make_current(gl.display, Some(es), Some(es), Some(gl.context)).is_err() {
                 continue;
             }
             world.draw(canvas);
+            let t3 = Instant::now();
             canvas.flush();
+            let t4 = Instant::now();
             s.frame_ok = false;
             let surf = s.layer.wl_surface();
             surf.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surf.clone()));
             let _ = gl.egl.swap_buffers(gl.display, es);
+            let t5 = Instant::now();
             s.frames += 1;
+            self.u_step += (t1 - t0).as_secs_f64();
+            self.u_flush += (t4 - t3).as_secs_f64();
+            self.u_swap += (t5 - t4).as_secs_f64();
+            drew = true;
         }
+        if drew {
+            self.u_ticks += 1;
+        }
+    }
+}
+
+impl App {
+    /// Live cost readout: `$XDG_RUNTIME_DIR/dynb/usage`, rewritten atomically every 3 s.
+    /// Lines `<part> <ms per frame> <share % of draw>` sorted by cost, then
+    /// `flush`, `step`, `swap`, `total` (ms per frame, summed over outputs) and `fps a/b`.
+    fn write_usage(&mut self, fps: &[f32]) {
+        let n = self.u_ticks.max(1) as f64 / 1000.0;
+        let mut parts: Vec<(&'static str, f64)> = vec![];
+        for s in self.screens.iter_mut() {
+            let Some(w) = s.world.as_mut() else { continue };
+            for (name, v) in w.take_prof() {
+                match parts.iter_mut().find(|(n2, _)| *n2 == name) {
+                    Some(e) => e.1 += v,
+                    None => parts.push((name, v)),
+                }
+            }
+        }
+        let draw: f64 = parts.iter().map(|p| p.1).sum();
+        parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut out = String::new();
+        for (name, v) in &parts {
+            let share = if draw > 0.0 { v / draw * 100.0 } else { 0.0 };
+            out += &format!("{name} {:.3} {:.1}\n", v / n, share);
+        }
+        let total = draw + self.u_flush + self.u_step + self.u_swap;
+        out += &format!("flush {:.3}\nstep {:.3}\nswap {:.3}\ntotal {:.3}\n", self.u_flush / n, self.u_step / n, self.u_swap / n, total / n);
+        let f: Vec<String> = fps.iter().map(|v| format!("{v:.1}")).collect();
+        out += &format!("fps {}\n", f.join("/"));
+        let d = format!("{}/dynb", std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into()));
+        let _ = std::fs::create_dir_all(&d);
+        let tmp = format!("{d}/usage.tmp");
+        if std::fs::write(&tmp, out).is_ok() {
+            let _ = std::fs::rename(&tmp, format!("{d}/usage"));
+        }
+        self.u_step = 0.0;
+        self.u_flush = 0.0;
+        self.u_swap = 0.0;
+        self.u_ticks = 0;
     }
 }
 
@@ -394,6 +453,10 @@ fn main() {
         screens: vec![],
         cfg: cfg.clone(),
         exit: false,
+        u_step: 0.0,
+        u_flush: 0.0,
+        u_swap: 0.0,
+        u_ticks: 0,
     };
     // outputs known at start
     queue.roundtrip(&mut app).expect("roundtrip");
@@ -422,6 +485,7 @@ fn main() {
     let mut pub_t = Instant::now();
     let mut log_t = Instant::now();
     let mut log_frames: Vec<u32> = vec![];
+    let mut trims = 0;
     while !app.exit && !sh.quit.load(Relaxed) {
         // pause toggle: from SIGUSR1 (ctl.sh) or the tray
         if SIG_TOGGLE.swap(false, Relaxed) {
@@ -484,6 +548,12 @@ fn main() {
                 s.frames = 0;
                 f
             }).collect();
+            app.write_usage(&fps);
+            // give freed startup memory (shader compiles, cache painting) back to the OS
+            if trims < 2 {
+                trims += 1;
+                unsafe { libc::malloc_trim(0) };
+            }
             if let Ok(mut v) = sh.screen_fps.lock() {
                 *v = fps;
             }
@@ -494,6 +564,7 @@ fn main() {
             let v: Vec<String> = log_frames.iter().map(|&n| format!("{:.1}", n as f32 / secs)).collect();
             eprintln!("FPS {}", v.join(" "));
             log_frames.iter_mut().for_each(|n| *n = 0);
+            unsafe { libc::malloc_trim(0) };
             log_t = Instant::now();
         }
     }

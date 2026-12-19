@@ -149,3 +149,57 @@ pub fn blit_baked(c: &mut Cv, id: ImageId, x: f32, y: f32, rx: f32, ry: f32, alp
     paint.set_anti_alias(false);
     c.fill_path(&p, &paint);
 }
+
+/// 2D affine [a, b, c, d, e, f]: x' = a x + c y + e, y' = b x + d y + f (femtovg order).
+#[derive(Clone, Copy)]
+pub struct Xf(pub [f32; 6]);
+impl Xf {
+    pub fn translate(x: f32, y: f32) -> Self {
+        Xf([1.0, 0.0, 0.0, 1.0, x, y])
+    }
+    /// self then `o` applied in local space (like canvas.translate/rotate/scale calls)
+    pub fn then(self, o: Xf) -> Self {
+        let [a, b, c, d, e, f] = self.0;
+        let [oa, ob, oc, od, oe, of] = o.0;
+        Xf([a * oa + c * ob, b * oa + d * ob, a * oc + c * od, b * oc + d * od, a * oe + c * of + e, b * oe + d * of + f])
+    }
+    pub fn rotate(self, rad: f32) -> Self {
+        let (s, c) = rad.sin_cos();
+        self.then(Xf([c, s, -s, c, 0.0, 0.0]))
+    }
+    pub fn scale(self, sx: f32, sy: f32) -> Self {
+        self.then(Xf([sx, 0.0, 0.0, sy, 0.0, 0.0]))
+    }
+    pub fn tr(self, x: f32, y: f32) -> Self {
+        self.then(Xf::translate(x, y))
+    }
+    fn p(&self, x: f32, y: f32) -> (f32, f32) {
+        let [a, b, c, d, e, f] = self.0;
+        (a * x + c * y + e, b * x + d * y + f)
+    }
+}
+
+/// Append `src` transformed by `m` to `dst`, so many small same-paint shapes
+/// become one fill (one draw instead of one per shape). Affine maps keep beziers exact.
+pub fn append_xf(dst: &mut Path, src: &Path, m: Xf) {
+    use femtovg::Verb;
+    for v in src.verbs() {
+        match v {
+            Verb::MoveTo(x, y) => {
+                let (x, y) = m.p(x, y);
+                dst.move_to(x, y)
+            }
+            Verb::LineTo(x, y) => {
+                let (x, y) = m.p(x, y);
+                dst.line_to(x, y)
+            }
+            Verb::BezierTo(x1, y1, x2, y2, x, y) => {
+                let ((x1, y1), (x2, y2), (x, y)) = (m.p(x1, y1), m.p(x2, y2), m.p(x, y));
+                dst.bezier_to(x1, y1, x2, y2, x, y)
+            }
+            Verb::Solid => dst.solidity(femtovg::Solidity::Solid),
+            Verb::Hole => dst.solidity(femtovg::Solidity::Hole),
+            Verb::Close => dst.close(),
+        }
+    }
+}

@@ -124,6 +124,18 @@ impl World {
     pub fn part_names(&self) -> Vec<&'static str> {
         self.parts.iter().map(|(n, _)| *n).collect()
     }
+    /// per-part draw seconds since the last call (same-name parts merged), then reset
+    pub fn take_prof(&mut self) -> Vec<(&'static str, f64)> {
+        let mut v: Vec<(&'static str, f64)> = vec![];
+        for ((name, _), t) in self.parts.iter().zip(self.prof.iter_mut()) {
+            match v.iter_mut().find(|(n, _)| n == name) {
+                Some(e) => e.1 += *t,
+                None => v.push((name, *t)),
+            }
+            *t = 0.0;
+        }
+        v
+    }
     pub fn resize(&mut self, w: f32, h: f32) {
         self.env.w = w;
         self.env.h = h;

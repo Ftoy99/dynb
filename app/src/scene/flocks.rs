@@ -1,7 +1,7 @@
 //! Port of common/Flock.qml + sim.js createFlock/spawnFlock/stepFlock (boids flocks).
 
 use super::{
-    util::{clamp, hexa, Cv, Rng},
+    util::{append_xf, clamp, hexa, Cv, Rng, Xf},
     Env, Part,
 };
 use femtovg::{Paint, Path};
@@ -214,6 +214,8 @@ impl Part for Flock {
         let mut body = Path::new();
         let bw = sz * 0.24;
         body.rounded_rect(-sz * 0.12, -sz * 0.05, bw, sz * 0.3, bw / 2.0);
+        // all birds in one path: one fill instead of three per bird (same opaque colour)
+        let mut all = Path::new();
         for p in &self.birds {
             if !(p.x > -0.05 && p.x < 1.05) {
                 continue;
@@ -224,26 +226,14 @@ impl Part for Flock {
                 -25.0,
                 25.0,
             );
-            c.save();
-            c.translate(p.x * env.w, p.y * env.h);
-            c.rotate(rot.to_radians());
-            c.scale(p.size, p.size);
-            // left wing: pivot at right-middle (0, wh/2)
-            c.save();
-            c.translate(0.0, wh / 2.0);
-            c.rotate((18.0 + 32.0 * flap).to_radians());
-            c.translate(0.0, -wh / 2.0);
-            c.fill_path(&wing_l, &paint);
-            c.restore();
-            // right wing: pivot at left-middle
-            c.save();
-            c.translate(0.0, wh / 2.0);
-            c.rotate((-18.0 - 32.0 * flap).to_radians());
-            c.translate(0.0, -wh / 2.0);
-            c.fill_path(&wing_r, &paint);
-            c.restore();
-            c.fill_path(&body, &paint);
-            c.restore();
+            let m = Xf::translate(p.x * env.w, p.y * env.h).rotate(rot.to_radians()).scale(p.size, p.size);
+            // left wing: pivot at right-middle (0, wh/2); right wing: pivot at left-middle
+            append_xf(&mut all, &wing_l, m.tr(0.0, wh / 2.0).rotate((18.0 + 32.0 * flap).to_radians()).tr(0.0, -wh / 2.0));
+            append_xf(&mut all, &wing_r, m.tr(0.0, wh / 2.0).rotate((-18.0 - 32.0 * flap).to_radians()).tr(0.0, -wh / 2.0));
+            append_xf(&mut all, &body, m);
+        }
+        if !all.is_empty() {
+            c.fill_path(&all, &paint);
         }
     }
 }
