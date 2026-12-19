@@ -477,6 +477,7 @@ impl Store {
                     }
                     if ui.button("Restart").clicked() {
                         run = Some(vec!["restart"]);
+                        self.paused = false;
                     }
                 });
                 if let Some(args) = run {

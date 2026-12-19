@@ -24,7 +24,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 - Rare crash after hours of running: the random generator could return exactly 1.0 and pick an item one past the end of a list.
 
 ### Changed
-- DynB comes with Koi Pond only, prebuilt downloads too; the other backgrounds are installed from the store. The ones you have stay.
+- DynB comes with Koi Pond only, prebuilt downloads too; the other backgrounds are installed from the store. Source installs keep the ones they have. A prebuilt install keeps the one in use; installing the others again is instant.
 - The tray menu is only Open DynB, Pause, Quit, and an update when there is one. Everything else moved to the window.
 - The copied benchmark is a plain Markdown table.
 - Installing a background that is newer than your DynB updates DynB first.

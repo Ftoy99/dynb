@@ -41,7 +41,7 @@ pub fn get_setting(key: &str) -> Option<String> {
     value(&std::fs::read_to_string(settings_path()).ok()?, key)
 }
 
-/// Package install: every built-in background counts as installed.
+/// Release tarball or distro package: no sources here.
 pub fn is_system() -> bool {
     repo_dir().join(".system").exists()
 }
