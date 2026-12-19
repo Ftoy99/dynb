@@ -370,45 +370,81 @@ impl Part for Sats {
     }
 }
 
-/// One meteor every 30-90 s.
+/// Shooting stars: a single one every 6-20 s, a shower from one radiant about
+/// every 2 min, and now and then a bright fireball with a glowing head.
 struct Meteor {
     rng: Rng,
+    img: Option<ImageId>,
+    live: Vec<[f32; 8]>, // x0, y0 fracs, dx, dy (unit), t, dur, len (frac of h), kind (0 plain, 1 fireball)
     wait: f32,
-    t: f32,
-    dur: f32,
-    from: (f32, f32),
-    dir: (f32, f32),
+    shower: f32,
+}
+impl Meteor {
+    fn add(&mut self, from: (f32, f32), ang: f32, kind: f32, delay: f32) {
+        let r = &mut self.rng;
+        let dur = if kind > 0.5 { r.range(1.6, 2.4) } else { r.range(0.4, 1.0) };
+        let len = if kind > 0.5 { r.range(0.45, 0.6) } else { r.range(0.15, 0.35) };
+        self.live.push([from.0, from.1, ang.cos(), ang.sin(), -delay, dur, len, kind]);
+    }
 }
 impl Part for Meteor {
     fn step(&mut self, _env: &mut Env, dt: f32) {
-        if self.t > 0.0 {
-            self.t += dt;
-            if self.t > self.dur {
-                self.t = 0.0;
-            }
-        } else {
-            self.wait -= dt;
-            if self.wait <= 0.0 {
-                let r = &mut self.rng;
-                self.wait = r.range(30.0, 90.0);
-                self.dur = r.range(0.5, 1.1);
-                self.from = (r.range(0.1, 0.9), r.range(0.05, 0.5));
-                let ang = r.range(2.2, 2.9);
-                self.dir = (ang.cos(), ang.sin());
-                self.t = 0.001;
+        for m in &mut self.live {
+            m[4] += dt;
+        }
+        self.live.retain(|m| m[4] < m[5]);
+        self.wait -= dt;
+        if self.wait <= 0.0 {
+            self.wait = self.rng.range(6.0, 20.0);
+            let from = (self.rng.range(0.1, 0.95), self.rng.range(0.03, 0.45));
+            let ang = self.rng.range(2.0, 2.9);
+            let kind = if self.rng.chance(0.12) { 1.0 } else { 0.0 };
+            self.add(from, ang, kind, 0.0);
+        }
+        self.shower -= dt;
+        if self.shower <= 0.0 {
+            self.shower = self.rng.range(90.0, 150.0);
+            let rad = (self.rng.range(0.3, 0.8), self.rng.range(0.05, 0.25));
+            let n = 5 + (self.rng.next() * 6.0) as usize;
+            for _ in 0..n {
+                let ang = self.rng.range(1.7, 2.9);
+                let d = self.rng.range(0.03, 0.15);
+                let from = (rad.0 + ang.cos() * d, rad.1 + ang.sin() * d);
+                let delay = self.rng.range(0.0, 2.5);
+                self.add(from, ang, 0.0, delay);
             }
         }
     }
     fn draw(&mut self, c: &mut Cv, env: &Env) {
-        if self.t <= 0.0 {
+        if self.live.is_empty() {
             return;
         }
-        let k = self.t / self.dur;
-        let len = 0.3 * env.h;
-        let (x, y) = (self.from.0 * env.w + self.dir.0 * len * k, self.from.1 * env.h + self.dir.1 * len * k);
-        let a = (1.0 - k) * (k / 0.1).min(1.0);
-        let tail = 0.25 * len;
-        line(c, x, y, x - self.dir.0 * tail, y - self.dir.1 * tail, 1.4 * env.s, hexa("#f4f7ff", 0.85 * a));
+        let img = *self.img.get_or_insert_with(|| {
+            bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.25, hexa("#ffd6f2", 0.6)), (1.0, hexa("#b9a0ff", 0.0))])
+        });
+        for m in &self.live {
+            if m[4] <= 0.0 {
+                continue;
+            }
+            let k = m[4] / m[5];
+            let len = m[6] * env.h;
+            let (x, y) = (m[0] * env.w + m[2] * len * k, m[1] * env.h + m[3] * len * k);
+            let a = (1.0 - k) * (k / 0.1).min(1.0);
+            let fire = m[7] > 0.5;
+            let tail = if fire { 0.5 } else { 0.4 } * len * (k / 0.25).min(1.0);
+            let (tx, ty) = (x - m[2] * tail, y - m[3] * tail);
+            if fire {
+                line(c, x, y, tx, ty, 3.2 * env.s, hexa("#ff9fd8", 0.35 * a));
+                line(c, x, y, x - m[2] * tail * 0.5, y - m[3] * tail * 0.5, 1.8 * env.s, hexa("#fff4fb", 0.9 * a));
+                let r = 9.0 * env.s;
+                blit_baked(c, img, x, y, r, r, a);
+            } else {
+                line(c, x, y, tx, ty, 3.0 * env.s, hexa("#c8b8ff", 0.25 * a));
+                line(c, x, y, tx, ty, 1.6 * env.s, hexa("#ffffff", 0.95 * a));
+                let r = 4.0 * env.s;
+                blit_baked(c, img, x, y, r, r, 0.8 * a);
+            }
+        }
     }
 }
 
@@ -426,7 +462,7 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
             let s = (0..5).map(|_| Sats::spawn(&mut rng, true)).collect();
             Sats { img: None, rng, s, link: None, wait: 4.0 }
         })),
-        ("meteor", Box::new(Meteor { rng: Rng::new(9), wait: 15.0, t: 0.0, dur: 0.8, from: (0.5, 0.2), dir: (-0.7, 0.7) })),
+        ("meteor", Box::new(Meteor { rng: Rng::new(9), img: None, live: Vec::new(), wait: 4.0, shower: 40.0 })),
     ];
     World::new(cfg, w, h, parts)
 }
