@@ -5,6 +5,5 @@ target/
 !backgrounds/*/assets/**/*.png
 !engine/template/preview.png
 /tmp/
-*.bak_tray
 !docs/media/*.png
 __pycache__/
