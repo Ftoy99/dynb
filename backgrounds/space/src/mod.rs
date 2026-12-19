@@ -511,121 +511,267 @@ impl Part for Meteor {
     }
 }
 
-/// Fixed foreground: hills, pines, an observatory and a radio mast. Never moves,
-/// so the turning sky has something to turn against. Mast light blinks.
+/// Fixed foreground, baked once: three mountain ranges (snow caps on the far one,
+/// mist between), near hills with pines, a lake, a cabin, an observatory and a
+/// radio mast. Per frame only small lights: mast beacon, cabin window, campfire,
+/// lake shimmer, the telescope tube slowly tracking, and now and then the
+/// observatory's orange laser guide star.
 struct Horizon {
     cache: Cache,
     glow: Option<ImageId>,
+    warm: Option<ImageId>,
+    rng: Rng,
+    laser: f32, // >0: seconds left of a laser run
+    wait: f32,
 }
-fn ridge(x: f32, k: f32, base: f32) -> f32 {
-    base + 0.018 * (x * 5.1 * k + 1.3).sin() + 0.011 * (x * 13.7 * k + 0.4).sin() + 0.005 * (x * 31.0 * k).sin()
+/// ridged noise: sharp peaks, soft valleys. Height above `base` as frac of h.
+fn peaks(x: f32, seed: f32, amp: f32) -> f32 {
+    let mut y = 0.0;
+    let mut a = 1.0;
+    let mut f = 7.0;
+    for i in 0..6 {
+        let ph = seed * (1.7 + i as f32 * 0.91);
+        let v = 1.0 - (x * f + ph).sin().abs();
+        y += a * v * v;
+        a *= 0.48;
+        f *= 2.1;
+    }
+    amp * y / 1.9
 }
-const OBS: f32 = 0.74; // observatory x
-const MAST: f32 = 0.16; // mast x
+fn near_y(x: f32) -> f32 {
+    0.935 + 0.012 * (x * 4.3 + 1.1).sin() + 0.006 * (x * 11.0).sin() - 0.03 * (-(x - 0.16) * (x - 0.16) / 0.004).exp()
+}
+const OBS: f32 = 0.79; // observatory x
+const MAST: f32 = 0.16; // mast x (on a knoll)
+const CABIN: f32 = 0.27;
+const LAKE: (f32, f32) = (0.36, 0.62); // lake x range
+const FIRE: f32 = 0.66;
+fn ridge_path(w: f32, h: f32, n: usize, f: impl Fn(f32) -> f32) -> Path {
+    let mut p = Path::new();
+    p.move_to(0.0, h);
+    for i in 0..=n {
+        let x = i as f32 / n as f32;
+        p.line_to(x * w, f(x) * h);
+    }
+    p.line_to(w, h);
+    p.close();
+    p
+}
 impl Part for Horizon {
     fn resize(&mut self, _env: &Env) {
         self.cache.invalidate();
     }
-    fn step(&mut self, _env: &mut Env, _dt: f32) {}
+    fn step(&mut self, _env: &mut Env, dt: f32) {
+        if self.laser > 0.0 {
+            self.laser -= dt;
+        } else {
+            self.wait -= dt;
+            if self.wait <= 0.0 {
+                self.wait = self.rng.range(120.0, 220.0);
+                self.laser = self.rng.range(35.0, 55.0);
+            }
+        }
+    }
     fn draw(&mut self, c: &mut Cv, env: &Env) {
         let (w, h, s) = (env.w, env.h, env.s);
+        let obs_g = near_y(OBS) * h + 1.0;
+        let dome_r = 0.03 * h;
+        let dome_c = (OBS * w, obs_g - 0.03 * h);
         self.cache.draw(c, |c| {
             // violet-pink airglow hugging the horizon
             let mut p = Path::new();
-            p.rect(0.0, 0.70 * h, w, 0.30 * h);
-            c.fill_path(&p, &Paint::linear_gradient(0.0, 0.70 * h, 0.0, 0.92 * h, hexa("#ff8fd0", 0.0), hexa("#b07cff", 0.16)));
-            // far hills
-            let n = 160;
-            let mut p = Path::new();
-            p.move_to(0.0, h);
-            for i in 0..=n {
+            p.rect(0.0, 0.62 * h, w, 0.38 * h);
+            c.fill_path(&p, &Paint::linear_gradient(0.0, 0.62 * h, 0.0, 0.86 * h, hexa("#ff8fd0", 0.0), hexa("#b07cff", 0.18)));
+            // far range: tall, pale, snow-capped
+            let far = |x: f32| 0.865 - peaks(x, 1.3, 0.2) * (0.75 + 0.25 * (x * 2.3 + 0.5).sin());
+            c.fill_path(&ridge_path(w, h, 420, far), &Paint::linear_gradient(0.0, 0.68 * h, 0.0, 0.9 * h, hexa("#2a2c5c", 1.0), hexa("#161a3e", 1.0)));
+            // snow: one soft cap per peak, crest down to a ragged snowline
+            let n = 600;
+            let snow = 0.775;
+            let depth = |x: f32, y: f32| ((snow - y) * 1.3).min(0.04) + 0.006 * (x * 83.0).sin().abs() + 0.004 * (x * 191.0).sin();
+            let mut i = 0;
+            while i < n {
                 let x = i as f32 / n as f32;
-                p.line_to(x * w, ridge(x, 1.0, 0.885) * h);
+                if far(x) >= snow {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < n && far(i as f32 / n as f32) < snow {
+                    i += 1;
+                }
+                let mut p = Path::new();
+                for k in start..=i {
+                    let x = k as f32 / n as f32;
+                    if k == start {
+                        p.move_to(x * w, far(x) * h);
+                    } else {
+                        p.line_to(x * w, far(x) * h);
+                    }
+                }
+                for k in (start..=i).rev() {
+                    let x = k as f32 / n as f32;
+                    let y = far(x);
+                    p.line_to(x * w, (y + depth(x, y).max(0.0)) * h);
+                }
+                p.close();
+                let top = (snow - 0.12) * h;
+                c.fill_path(&p, &Paint::linear_gradient(0.0, top, 0.0, snow * h, hexa("#d8d2f6", 0.75), hexa("#8f88c8", 0.25)));
             }
-            p.line_to(w, h);
-            p.close();
-            c.fill_path(&p, &Paint::color(hexa("#0d1028", 1.0)));
+            // mist between ranges
+            let mut p = Path::new();
+            p.rect(0.0, 0.78 * h, w, 0.12 * h);
+            c.fill_path(&p, &Paint::linear_gradient(0.0, 0.78 * h, 0.0, 0.88 * h, hexa("#9a86d8", 0.0), hexa("#9a86d8", 0.22)));
+            // mid range
+            let mid = |x: f32| 0.895 - peaks(x + 7.0, 4.1, 0.09);
+            c.fill_path(&ridge_path(w, h, 300, mid), &Paint::linear_gradient(0.0, 0.8 * h, 0.0, 0.92 * h, hexa("#141634", 1.0), hexa("#0c0e24", 1.0)));
+            let mut p = Path::new();
+            p.rect(0.0, 0.87 * h, w, 0.08 * h);
+            c.fill_path(&p, &Paint::linear_gradient(0.0, 0.87 * h, 0.0, 0.94 * h, hexa("#7f6cc4", 0.0), hexa("#7f6cc4", 0.14)));
             // near hills
-            let mut p = Path::new();
-            p.move_to(0.0, h);
-            for i in 0..=n {
-                let x = i as f32 / n as f32;
-                p.line_to(x * w, ridge(x + 3.0, 0.7, 0.93) * h);
-            }
-            p.line_to(w, h);
-            p.close();
             let near = hexa("#05060f", 1.0);
-            c.fill_path(&p, &Paint::color(near));
-            // pines on the near ridge, thicker toward the edges
+            c.fill_path(&ridge_path(w, h, 200, near_y), &Paint::color(near));
+            // lake: reflects the glow, mirrored peaks very faint
+            let ly = 0.952 * h;
+            let mut p = Path::new();
+            p.move_to(LAKE.0 * w, ly);
+            p.bezier_to(LAKE.0 * w + 0.03 * w, ly - 0.008 * h, LAKE.1 * w - 0.03 * w, ly - 0.008 * h, LAKE.1 * w, ly);
+            p.bezier_to(LAKE.1 * w - 0.02 * w, ly + 0.03 * h, LAKE.0 * w + 0.02 * w, ly + 0.03 * h, LAKE.0 * w, ly);
+            c.fill_path(&p, &Paint::linear_gradient(0.0, ly - 0.008 * h, 0.0, ly + 0.03 * h, hexa("#3a2f6e", 1.0), hexa("#0a0a1c", 1.0)));
+            // pines, denser toward the edges, none on the lake
             let mut r = Rng::new(77);
             let mut x: f32 = 0.0;
             while x < 1.0 {
                 let edge = (x - 0.5).abs() * 2.0;
-                if r.chance(0.25 + 0.7 * edge) && (x - OBS).abs() > 0.05 {
-                    let gy = ridge(x + 3.0, 0.7, 0.93) * h + 2.0;
-                    let th = r.range(0.025, 0.06) * h * (0.6 + 0.6 * edge);
+                let clear = (x - OBS).abs() < 0.04 || (x > LAKE.0 - 0.01 && x < LAKE.1 + 0.01) || (x - CABIN).abs() < 0.02 || (x - MAST).abs() < 0.012 || (x - FIRE).abs() < 0.012;
+                if !clear && r.chance(0.3 + 0.7 * edge) {
+                    let gy = near_y(x) * h + 2.0;
+                    let th = r.range(0.025, 0.065) * h * (0.6 + 0.7 * edge);
                     let tw = th * r.range(0.22, 0.32);
                     let mut p = Path::new();
                     p.move_to(x * w, gy - th);
-                    for k in 1..=4 {
-                        let f = k as f32 / 4.0;
-                        p.line_to(x * w + tw * f, gy - th + th * f * 0.95);
-                        p.line_to(x * w + tw * f * 0.45, gy - th + th * f * 0.95);
+                    for k in 1..=5 {
+                        let f = k as f32 / 5.0;
+                        p.line_to(x * w + tw * f, gy - th + th * f * 0.93);
+                        p.line_to(x * w + tw * f * 0.45, gy - th + th * f * 0.93);
                     }
                     p.line_to(x * w, gy);
-                    for k in (1..=4).rev() {
-                        let f = k as f32 / 4.0;
-                        p.line_to(x * w - tw * f * 0.45, gy - th + th * f * 0.95);
-                        p.line_to(x * w - tw * f, gy - th + th * f * 0.95);
+                    for k in (1..=5).rev() {
+                        let f = k as f32 / 5.0;
+                        p.line_to(x * w - tw * f * 0.45, gy - th + th * f * 0.93);
+                        p.line_to(x * w - tw * f, gy - th + th * f * 0.93);
                     }
                     p.close();
                     c.fill_path(&p, &Paint::color(near));
                 }
-                x += r.range(0.004, 0.012);
+                x += r.range(0.003, 0.010);
             }
-            // observatory: drum + dome, slit faintly lit
-            let gy = ridge(OBS + 3.0, 0.7, 0.93) * h + 1.0;
-            let rd = 0.032 * h;
+            // cabin: walls, roof, chimney; window lit per frame
+            let cg = near_y(CABIN) * h + 2.0;
+            let (cw, ch) = (0.035 * h, 0.02 * h);
+            let cx = CABIN * w;
             let mut p = Path::new();
-            p.rect(OBS * w - rd, gy - 0.034 * h, 2.0 * rd, 0.034 * h + 2.0);
-            p.arc(OBS * w, gy - 0.034 * h, rd, 0.0, PI, femtovg::Solidity::Hole);
+            p.rect(cx - cw / 2.0, cg - ch, cw, ch);
+            p.move_to(cx - cw * 0.62, cg - ch);
+            p.line_to(cx, cg - ch - 0.016 * h);
+            p.line_to(cx + cw * 0.62, cg - ch);
+            p.close();
+            p.rect(cx + cw * 0.22, cg - ch - 0.016 * h, 0.004 * h, 0.012 * h);
+            c.fill_path(&p, &Paint::color(near));
+            // observatory: drum + dome with the slit open
+            let mut p = Path::new();
+            p.rect(OBS * w - dome_r * 1.05, obs_g - 0.03 * h, 2.1 * dome_r, 0.03 * h + 2.0);
+            p.rect(OBS * w - dome_r * 1.4, obs_g - 0.004 * h, 2.8 * dome_r, 0.004 * h + 2.0);
             c.fill_path(&p, &Paint::color(near));
             let mut p = Path::new();
-            p.circle(OBS * w, gy - 0.034 * h, rd);
+            p.circle(dome_c.0, dome_c.1, dome_r);
             c.fill_path(&p, &Paint::color(near));
-            line(c, OBS * w + 0.25 * rd, gy - 0.034 * h - 0.95 * rd, OBS * w + 0.12 * rd, gy - 0.034 * h, 2.2 * s, hexa("#ff9fd8", 0.55));
-            line(c, OBS * w - 0.6 * rd, gy - 0.012 * h, OBS * w - 0.35 * rd, gy - 0.012 * h, 1.6 * s, hexa("#ffd9a0", 0.6));
-            // radio mast: thin lattice
-            let gy = ridge(MAST + 3.0, 0.7, 0.93) * h + 2.0;
-            let mh = 0.16 * h;
+            // the slit: a dim wedge of inner light
+            let mut p = Path::new();
+            p.move_to(dome_c.0 - 0.18 * dome_r, dome_c.1 - 0.98 * dome_r);
+            p.line_to(dome_c.0 + 0.18 * dome_r, dome_c.1 - 0.98 * dome_r);
+            p.line_to(dome_c.0 + 0.22 * dome_r, dome_c.1);
+            p.line_to(dome_c.0 - 0.22 * dome_r, dome_c.1);
+            p.close();
+            c.fill_path(&p, &Paint::color(hexa("#2b1838", 1.0)));
+            // small dish next to it
+            let dx = OBS * w + 0.05 * w;
+            let dg = near_y(OBS + 0.05) * h + 2.0;
+            line(c, dx, dg, dx, dg - 0.02 * h, 2.0 * s, near);
+            let mut p = Path::new();
+            p.arc(dx - 0.004 * h, dg - 0.026 * h, 0.012 * h, 0.2, PI + 0.2, femtovg::Solidity::Solid);
+            p.close();
+            c.fill_path(&p, &Paint::color(near));
+            // radio mast on its knoll: thin lattice
+            let gy = near_y(MAST) * h + 2.0;
+            let mh = 0.17 * h;
             let mw = 0.006 * h;
-            let col = near;
-            line(c, MAST * w - mw, gy, MAST * w, gy - mh, 1.6 * s, col);
-            line(c, MAST * w + mw, gy, MAST * w, gy - mh, 1.6 * s, col);
+            line(c, MAST * w - mw, gy, MAST * w, gy - mh, 1.6 * s, near);
+            line(c, MAST * w + mw, gy, MAST * w, gy - mh, 1.6 * s, near);
             let mut y = gy;
             let mut left = true;
             while y > gy - mh + 8.0 * s {
-                let f = (gy - y) / mh;
                 let y2 = y - 10.0 * s;
-                let f2 = (gy - y2) / mh;
-                let (a, b) = (mw * (1.0 - f), mw * (1.0 - f2));
+                let (a, b) = (mw * (1.0 - (gy - y) / mh), mw * (1.0 - (gy - y2) / mh));
                 if left {
-                    line(c, MAST * w - a, y, MAST * w + b, y2, 1.0 * s, col);
+                    line(c, MAST * w - a, y, MAST * w + b, y2, 1.0 * s, near);
                 } else {
-                    line(c, MAST * w + a, y, MAST * w - b, y2, 1.0 * s, col);
+                    line(c, MAST * w + a, y, MAST * w - b, y2, 1.0 * s, near);
                 }
                 left = !left;
                 y = y2;
             }
         });
-        // mast beacon: slow red blink
-        let img = *self.glow.get_or_insert_with(|| {
+        let glow = *self.glow.get_or_insert_with(|| {
             bake_radial(c, 32, &[(0.0, hexa("#ffd0d0", 1.0)), (0.2, hexa("#ff4a5a", 0.7)), (1.0, hexa("#ff2a40", 0.0))])
         });
-        let ph = (env.t / 1.6).fract();
-        let k = if ph < 0.18 { (1.0 - ph / 0.18).max(0.0).powf(0.5) } else { 0.0 } * 0.9 + 0.1;
-        let gy = ridge(MAST + 3.0, 0.7, 0.93) * h + 2.0 - 0.16 * h;
-        blit_baked(c, img, MAST * w, gy, 9.0 * s, 9.0 * s, k);
+        let warm = *self.warm.get_or_insert_with(|| {
+            bake_radial(c, 48, &[(0.0, hexa("#fff0c8", 1.0)), (0.2, hexa("#ffb35c", 0.6)), (1.0, hexa("#ff7a3a", 0.0))])
+        });
+        let t = env.t;
+        // telescope tube: tracks slowly, peeks out of the slit
+        let ang = -PI / 2.0 + 0.18 * (t * 0.02).sin();
+        let (tx, ty) = (dome_c.0 + 0.55 * dome_r * ang.cos(), dome_c.1 + 0.55 * dome_r * ang.sin());
+        let (bx, by) = (dome_c.0 + 0.15 * dome_r * ang.cos(), dome_c.1 + 0.15 * dome_r * ang.sin());
+        line(c, bx, by, tx, ty, 0.22 * dome_r, hexa("#0b0c18", 1.0));
+        line(c, bx, by, tx, ty, 0.08 * dome_r, hexa("#3d3560", 0.8));
+        // laser guide star: orange beam from the dome up into the sky
+        if self.laser > 0.0 {
+            let fade = (self.laser / 2.0).min(1.0) * ((50.0 - self.laser) / 2.0).clamp(0.3, 1.0);
+            let la = ang;
+            let len = 0.6 * h;
+            let (ex, ey) = (tx + la.cos() * len, ty + la.sin() * len);
+            line(c, tx, ty, ex, ey, 5.0 * s, hexa("#ffb347", 0.08 * fade));
+            line(c, tx, ty, ex, ey, 1.4 * s, hexa("#ffcf70", 0.3 * fade));
+            blit_baked(c, warm, ex, ey, 7.0 * s, 7.0 * s, 0.8 * fade);
+        }
+        // mast beacon: slow red blink
+        let ph = (t / 1.6).fract();
+        let k = if ph < 0.18 { (1.0 - ph / 0.18).sqrt() } else { 0.0 } * 0.9 + 0.1;
+        let my = near_y(MAST) * h + 2.0 - 0.17 * h;
+        blit_baked(c, glow, MAST * w, my, 9.0 * s, 9.0 * s, k);
+        // cabin window, warm and flickering a little
+        let cg = near_y(CABIN) * h + 2.0;
+        let fl = 0.85 + 0.1 * (t * 7.3).sin() * (t * 3.1).sin();
+        let mut p = Path::new();
+        p.rect(CABIN * w - 0.009 * h, cg - 0.014 * h, 0.007 * h, 0.006 * h);
+        c.fill_path(&p, &Paint::color(hexa("#ffcf80", 0.9 * fl)));
+        blit_baked(c, warm, CABIN * w - 0.0055 * h, cg - 0.011 * h, 0.02 * h, 0.014 * h, 0.35 * fl);
+        // campfire by the lake, with its reflection
+        let fg = near_y(FIRE) * h + 2.0;
+        let ff = 0.7 + 0.3 * ((t * 9.0).sin() * (t * 4.3 + 1.0).sin()).abs();
+        blit_baked(c, warm, FIRE * w, fg - 0.004 * h, 0.03 * h * ff, 0.02 * h * ff, 0.6 * ff);
+        blit_baked(c, warm, FIRE * w, fg - 0.003 * h, 0.006 * h, 0.009 * h * ff, 0.95);
+        // lake shimmer: a few glints sliding slowly
+        let ly = 0.952 * h;
+        for i in 0..14 {
+            let fi = i as f32;
+            let u = LAKE.0 + 0.03 + (LAKE.1 - LAKE.0 - 0.06) * ((fi * 0.618 + t * 0.004 * (1.0 + fi % 3.0)).fract());
+            let yy = ly + (0.004 + 0.02 * ((fi * 0.37).fract())) * h;
+            let a = 0.5 + 0.5 * (t * 0.8 + fi * 1.7).sin();
+            let half = (0.004 + 0.006 * ((fi * 0.53).fract())) * w * (1.0 - (yy - ly) / (0.03 * h));
+            line(c, u * w - half, yy, u * w + half, yy, 1.0 * s, hexa("#c9b8ff", 0.25 * a));
+        }
     }
 }
 
@@ -874,7 +1020,7 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
         ("station", Box::new(Station { img: None, rng: Rng::new(8), t: -1.0, wait: 50.0, y0: 0.5, y1: 0.2, ltr: true, dur: 1.0 })),
         ("plane", Box::new(Plane { img: None, rng: Rng::new(12), t: -1.0, wait: 35.0, y: 0.6, ltr: true, dur: 1.0 })),
         ("meteor", Box::new(Meteor { rng: Rng::new(9), img: None, live: Vec::new(), wait: 4.0, shower: 40.0 })),
-        ("horizon", Box::new(Horizon { cache: Cache::default(), glow: None })),
+        ("horizon", Box::new(Horizon { cache: Cache::default(), glow: None, warm: None, rng: Rng::new(21), laser: 0.0, wait: 25.0 })),
     ];
     World::new(cfg, w, h, parts)
 }
