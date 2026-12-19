@@ -26,6 +26,18 @@ backgrounds/<id>/
 A folder you add yourself stays local (shown as "Local" in the store); nothing
 goes to GitHub.
 
+## Contributing
+
+Pull requests with new backgrounds are welcome. Checklist:
+
+- [ ] Only `backgrounds/<id>/` and `backgrounds/index.json` changed.
+- [ ] `manifest.json` filled in (`name`, `description`, `author`, `version` `0.1.0` or higher, `default: false`).
+- [ ] `preview.png` from `ctl.sh thumb <id>`, 640x360, under 150 KB.
+- [ ] `ctl.sh bench <id>` under ~1.5 ms/frame at 2560x1440; table in the PR description.
+- [ ] Builds with no warnings (`cargo build --release` in `engine/`).
+- [ ] Original work: no assets from other games, films, brands or people; no network calls.
+- [ ] Deterministic: use `Rng` with a fixed seed, so screenshots and benchmarks repeat.
+
 ## API (`crate::api`)
 
 - `Part`: `resize(&mut self, env)` (also once at start), `step(&mut self, env, dt)`,

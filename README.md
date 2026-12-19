@@ -125,9 +125,33 @@ Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh mi
 
 ## Backgrounds
 
+### Included
+
+| | Background | What you see | Cost |
+|---|---|---|---|
+| <img src="backgrounds/morning_city/preview.png" width="320"> | **Morning City** (default) | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~1.3 ms/frame |
+| <img src="backgrounds/space/preview.png" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.7 ms/frame, the lightest |
+
+Cost is CPU time per frame at 2560x1440 (`ctl.sh bench`); both run well under 10 % of one core at 60 fps.
+
+### Get more
+
 - **From the store:** tray, Store…, then Install and Use. Or `ctl.sh install <id>`.
 - **Make your own:** `ctl.sh new <id>` scaffolds `backgrounds/<id>/` from a template (`manifest.json`, `preview.png`, `src/`, `assets/`). Look at it with `ctl.sh preview`, render the store image with `ctl.sh thumb <id>`.
 - Full guide: [backgrounds/README.md](backgrounds/README.md).
+
+### Contribute a background
+
+Anyone can add a background; each one is a self-contained folder, and the engine picks it up at build time.
+
+1. Fork the repo and clone your fork.
+2. `engine/hyprland/ctl.sh new <id> "<Name>"`: `<id>` is lowercase letters, digits and `_`.
+3. Write your parts in `backgrounds/<id>/src/` (API and perf rules: [backgrounds/README.md](backgrounds/README.md)). Check it with `ctl.sh preview <id>` and `ctl.sh use <id>`.
+4. `ctl.sh bench <id>`: keep it under ~1.5 ms/frame at 2560x1440 (Morning City's level).
+5. `ctl.sh thumb <id>` (store preview, under 150 KB) and `ctl.sh index` (store catalogue).
+6. Open a pull request that touches only `backgrounds/<id>/` and `backgrounds/index.json`. Put the benchmark table (`ctl.sh bench-copy`) and a screenshot in the description.
+
+Rules: original art only (no copied games, logos or brands), no network access, no new crate dependencies without asking in an issue first.
 
 ## Performance and benchmark
 
