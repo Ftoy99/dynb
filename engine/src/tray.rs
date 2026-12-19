@@ -79,6 +79,13 @@ fn read_update_cache() -> (u64, u32, String) {
     (get("checked").parse().unwrap_or(0), get("ahead").parse().unwrap_or(0), get("latest"))
 }
 
+/// Display name: "landmarks" -> "Landmarks", "hover_cars" -> "Hover cars".
+fn cap(k: &str) -> String {
+    let k = k.replace('_', " ");
+    let mut c = k.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
 /// Usage submenu lines from the render loop's `usage` file (total first, flush/step last).
 fn read_usage() -> Vec<String> {
     let Ok(s) = std::fs::read_to_string(runtime_dir().join("usage")) else {
@@ -88,11 +95,11 @@ fn read_usage() -> Vec<String> {
     for l in s.lines() {
         let f: Vec<&str> = l.split_whitespace().collect();
         match f.as_slice() {
-            ["total", ms, ..] => top.push(format!("total   {ms} ms / frame")),
-            ["fps", v, ..] => top.push(format!("drawn fps   {v}")),
-            ["outputs", v, ..] => top.push(format!("outputs   {v}")),
-            [k, ms] => bottom.push(format!("{k}   {ms} ms")),
-            [k, ms, sh, ..] => parts.push(format!("{k}   {ms} ms  {}%", sh.trim_end_matches('%'))),
+            ["total", ms, ..] => top.push(format!("Total   {ms} ms / frame")),
+            ["fps", v, ..] => top.push(format!("Drawn fps   {v}")),
+            ["outputs", v, ..] => top.push(format!("Outputs   {v}")),
+            [k, ms] => bottom.push(format!("{}   {ms} ms", cap(k))),
+            [k, ms, sh, ..] => parts.push(format!("{}   {ms} ms  {}%", cap(k), sh.trim_end_matches('%'))),
             _ => {}
         }
     }

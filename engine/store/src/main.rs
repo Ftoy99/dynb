@@ -274,16 +274,24 @@ fn fetch_catalogue() -> Catalogue {
 
 type Rows = Vec<(String, String, String)>;
 
+/// Display name: "landmarks" -> "Landmarks", "hover_cars" -> "Hover cars".
+fn cap(k: &str) -> String {
+    let k = k.replace('_', " ");
+    let mut c = k.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+
 fn read_usage() -> Rows {
     let s = std::fs::read_to_string(runtime_dir().join("usage")).unwrap_or_default();
     let (mut top, mut parts, mut bottom) = (vec![], vec![], vec![]);
     for l in s.lines() {
         let f: Vec<&str> = l.split_whitespace().collect();
         match f.as_slice() {
-            ["total", ms, ..] => top.push(("total".into(), format!("{ms} ms"), String::new())),
-            ["fps", v, ..] => top.push(("drawn fps".into(), v.to_string(), String::new())),
-            [k, ms] => bottom.push((k.to_string(), format!("{ms} ms"), String::new())),
-            [k, ms, sh, ..] => parts.push((k.to_string(), format!("{ms} ms"), format!("{}%", sh.trim_end_matches('%')))),
+            ["total", ms, ..] => top.push(("Total".into(), format!("{ms} ms"), String::new())),
+            ["fps", v, ..] => top.push(("Drawn fps".into(), v.to_string(), String::new())),
+            [k, ms] => bottom.push((cap(k), format!("{ms} ms"), String::new())),
+            [k, ms, sh, ..] => parts.push((cap(k), format!("{ms} ms"), format!("{}%", sh.trim_end_matches('%')))),
             _ => {}
         }
     }
@@ -296,13 +304,13 @@ fn read_bench() -> Rows {
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
             match f.as_slice() {
-                ["part", k, ms, sh, ..] => Some((k.to_string(), format!("{ms} ms"), format!("{sh}%"))),
+                ["part", k, ms, sh, ..] => Some((cap(k), format!("{ms} ms"), format!("{sh}%"))),
                 ["cpu", v, ..] => Some(("CPU".into(), format!("{v}% of a core"), String::new())),
                 ["rss_avg", v, ..] => Some(("RAM avg".into(), format!("{v} MB"), String::new())),
                 ["rss_peak", v, ..] => Some(("RAM peak".into(), format!("{v} MB"), String::new())),
-                [k @ ("flush" | "step" | "swap" | "total"), ms] => Some((k.to_string(), format!("{ms} ms"), String::new())),
+                [k @ ("flush" | "step" | "swap" | "total"), ms] => Some((cap(k), format!("{ms} ms"), String::new())),
                 [k @ ("date" | "mode" | "background" | "fps" | "outputs" | "gl_renderer" | "commit"), rest @ ..] => {
-                    Some((k.to_string(), rest.join(" "), String::new()))
+                    Some((cap(k), rest.join(" "), String::new()))
                 }
                 _ => None,
             }

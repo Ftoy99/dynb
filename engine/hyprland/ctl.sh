@@ -381,8 +381,9 @@ if "target_fps" in kv: o.append(f"- target fps: {g('target_fps')}")
 if "fps" in kv: o.append(f"- drawn fps per output: {g('fps')}")
 if "cpu" in kv: o.append(f"- process: CPU {g('cpu')}% of one core, RAM avg {g('rss_avg','?')} MB (peak {g('rss_peak','?')} MB)")
 o += ["", "| part | ms/frame | share of draw |", "|---|---|---|"]
-o += [f"| {k} | {ms} | {sh}% |" for k, ms, sh in parts]
-o += [f"| {k} | {v} | |" for k, v in extra]
+cap = lambda k: k.replace("_", " ")[:1].upper() + k.replace("_", " ")[1:]
+o += [f"| {cap(k)} | {ms} | {sh}% |" for k, ms, sh in parts]
+o += [f"| {cap(k)} | {v} | |" for k, v in extra]
 print("\n".join(o))
 EOF
 )

@@ -511,6 +511,87 @@ impl Part for Meteor {
     }
 }
 
+/// Aurora: soft green curtains with pink tops above the mountains, now and then.
+/// Schedule is a pure function of time, so the lake (in Horizon) can mirror it.
+/// Cost: zero while off; ~28 textured quads while on.
+const AUR_PERIOD: f32 = 220.0;
+const AUR_LEN: f32 = 80.0;
+fn aurora_amt(t: f32) -> f32 {
+    let ph = (t - 20.0).rem_euclid(AUR_PERIOD);
+    if t < 20.0 || ph > AUR_LEN {
+        return 0.0;
+    }
+    let k = (ph / 14.0).min(1.0).min((AUR_LEN - ph) / 14.0);
+    k * k * (3.0 - 2.0 * k)
+}
+/// Bake the curtain strip: transparent top, pink, green, bright green base, fade.
+fn bake_curtain(c: &mut Cv) -> ImageId {
+    let (wi, hi) = (32u32, 256u32);
+    let id = c
+        .create_image_empty(wi as usize, hi as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
+        .expect("curtain");
+    c.set_render_target(RenderTarget::Image(id));
+    c.clear_rect(0, 0, wi, hi, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+    let mut p = Path::new();
+    p.rect(0.0, 0.0, wi as f32, hi as f32);
+    let hf = hi as f32;
+    let g = Paint::linear_gradient_stops(
+        0.0,
+        0.0,
+        0.0,
+        hf,
+        [
+            (0.0, hexa("#ff7ad0", 0.0)),
+            (0.35, hexa("#ff7ad0", 0.35)),
+            (0.62, hexa("#7dffb4", 0.55)),
+            (0.9, hexa("#b4ffd6", 0.9)),
+            (1.0, hexa("#7dffb4", 0.0)),
+        ],
+    );
+    c.fill_path(&p, &g);
+    // soft sides: keep alpha only toward the strip's centre
+    c.global_composite_operation(femtovg::CompositeOperation::DestinationIn);
+    let wf = wi as f32;
+    let side = Paint::linear_gradient_stops(0.0, 0.0, wf, 0.0, [(0.0, hexa("#ffffff", 0.0)), (0.5, hexa("#ffffff", 1.0)), (1.0, hexa("#ffffff", 0.0))]);
+    c.fill_path(&p, &side);
+    c.global_composite_operation(femtovg::CompositeOperation::SourceOver);
+    c.set_render_target(RenderTarget::Screen);
+    id
+}
+fn blit_rect(c: &mut Cv, id: ImageId, x: f32, y: f32, w: f32, h: f32, a: f32) {
+    let mut p = Path::new();
+    p.rect(x, y, w, h);
+    let mut paint = Paint::image(id, x, y, w, h, 0.0, a);
+    paint.set_anti_alias(false);
+    c.fill_path(&p, &paint);
+}
+struct Aurora {
+    img: Option<ImageId>,
+}
+const AUR_N: usize = 30;
+impl Part for Aurora {
+    fn resize(&mut self, _env: &Env) {}
+    fn step(&mut self, _env: &mut Env, _dt: f32) {}
+    fn draw(&mut self, c: &mut Cv, env: &Env) {
+        let amt = aurora_amt(env.t);
+        if amt <= 0.0 {
+            return;
+        }
+        let img = *self.img.get_or_insert_with(|| bake_curtain(c));
+        let (w, h, t) = (env.w, env.h, env.t);
+        let sw = 0.6 * w / AUR_N as f32;
+        for i in 0..AUR_N {
+            let u = i as f32 / (AUR_N - 1) as f32;
+            // curtain runs left-centre to right-centre, folding slowly
+            let x = (0.18 + 0.6 * u) * w + 0.03 * w * (u * 9.0 + t * 0.05).sin();
+            let base = (0.80 + 0.03 * (u * 5.0 + t * 0.03).sin()) * h;
+            let tall = (0.26 + 0.12 * (u * 7.0 - t * 0.07).sin().abs()) * h;
+            let a = amt * (0.28 + 0.14 * (u * 13.0 + t * 0.4).sin()) * (1.0 - (2.0 * u - 1.0).powi(4));
+            blit_rect(c, img, x - sw * 1.5, base - tall, sw * 3.0, tall, a.max(0.0));
+        }
+    }
+}
+
 /// Fixed foreground, baked once: three mountain ranges (snow caps on the far one,
 /// mist between), near hills with pines, a lake, a cabin, an observatory and a
 /// radio mast. Per frame only small lights: mast beacon, cabin window, campfire,
@@ -772,6 +853,24 @@ impl Part for Horizon {
             let half = (0.004 + 0.006 * ((fi * 0.53).fract())) * w * (1.0 - (yy - ly) / (0.03 * h));
             line(c, u * w - half, yy, u * w + half, yy, 1.0 * s, hexa("#c9b8ff", 0.25 * a));
         }
+        // reflections: aurora colour and laser/fire warmth on the water (few quads)
+        let am = aurora_amt(t);
+        if am > 0.0 {
+            for i in 0..6 {
+                let fi = i as f32;
+                let u = 0.40 + 0.035 * fi + 0.006 * (t * 0.05 + fi).sin();
+                let ww = 0.012 * w;
+                let a = am * (0.10 + 0.05 * (t * 0.4 + fi * 2.1).sin());
+                let mut p = Path::new();
+                p.rect(u * w - ww / 2.0, ly + 0.002 * h, ww, 0.016 * h);
+                c.fill_path(&p, &Paint::linear_gradient(0.0, ly, 0.0, ly + 0.018 * h, hexa("#9dffc8", a), hexa("#ff8fd0", 0.0)));
+            }
+        }
+        if self.laser > 0.0 {
+            let fade = (self.laser / 2.0).min(1.0);
+            blit_baked(c, warm, LAKE.1 * w - 0.03 * w, ly + 0.006 * h, 0.03 * w, 0.004 * h, 0.25 * fade);
+        }
+        blit_baked(c, warm, LAKE.1 * w - 0.012 * w, ly + 0.004 * h, 0.012 * w, 0.003 * h, 0.22 * ff);
     }
 }
 
@@ -1020,6 +1119,7 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
         ("station", Box::new(Station { img: None, rng: Rng::new(8), t: -1.0, wait: 50.0, y0: 0.5, y1: 0.2, ltr: true, dur: 1.0 })),
         ("plane", Box::new(Plane { img: None, rng: Rng::new(12), t: -1.0, wait: 35.0, y: 0.6, ltr: true, dur: 1.0 })),
         ("meteor", Box::new(Meteor { rng: Rng::new(9), img: None, live: Vec::new(), wait: 4.0, shower: 40.0 })),
+        ("aurora", Box::new(Aurora { img: None })),
         ("horizon", Box::new(Horizon { cache: Cache::default(), glow: None, warm: None, rng: Rng::new(21), laser: 0.0, wait: 25.0 })),
     ];
     World::new(cfg, w, h, parts)
