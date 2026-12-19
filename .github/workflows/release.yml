@@ -83,6 +83,7 @@ jobs:
           mkdir -p "$root/engine/target/release" "$root/backgrounds"
           install -m755 engine/target/release/dynb engine/target/release/dynb-store "$root/engine/target/release/"
           cp -r engine/hyprland "$root/engine/"
+          install -Dm644 engine/tools/bench.py -t "$root/engine/tools/"
           cp -r backgrounds/morning_city "$root/backgrounds/"
           cp backgrounds/index.json "$root/backgrounds/"
           [ -f backgrounds/README.md ] && cp backgrounds/README.md "$root/backgrounds/"

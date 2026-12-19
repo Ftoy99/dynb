@@ -7,3 +7,4 @@ target/
 /tmp/
 *.bak_tray
 !docs/media/*.png
+__pycache__/

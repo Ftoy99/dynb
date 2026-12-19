@@ -86,8 +86,8 @@ pub struct World {
     wind: Wind,
     clear: femtovg::Color,
     parts: Parts,
-    /// per-part accumulated draw time in seconds (profiling, `--shot` with DYNB_PROF=1)
-    pub prof: Vec<f64>,
+    /// per-part draw time in seconds since the last `take_prof` (live usage)
+    prof: Vec<f64>,
 }
 
 impl World {
@@ -130,12 +130,17 @@ impl World {
         }
     }
     pub fn step(&mut self, dt: f32) {
+        self.step_with(dt, |_| {});
+    }
+    /// `step`, calling `after(part index)` once each part is stepped (profiling)
+    pub fn step_with(&mut self, dt: f32, mut after: impl FnMut(usize)) {
         let dt = dt.min(0.1);
         self.env.t += dt;
         self.env.gust = self.wind.step(dt);
         self.env.wind = self.wind.value;
-        for (_, p) in self.parts.iter_mut() {
+        for (i, (_, p)) in self.parts.iter_mut().enumerate() {
             p.step(&mut self.env, dt);
+            after(i);
         }
     }
     pub fn draw(&mut self, c: &mut Cv, g: &gl::Context) {

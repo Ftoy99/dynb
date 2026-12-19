@@ -36,3 +36,6 @@ jobs:
 
       - name: Shell syntax
         run: bash -n engine/hyprland/run.sh engine/hyprland/ctl.sh
+
+      - name: Benchmark tool tests (no timing)
+        run: python3 -m unittest discover engine/tools

@@ -7,21 +7,33 @@ usage="usage: ctl.sh <command>
   wallpaper:   status | toggle | start | stop | restart | pause | resume | menu | fps N | use ID
   backgrounds: list | install ID | remove ID | new ID [\"Name\"] | preview ID [secs] | thumb ID | index
   engine:      check | update | verify TAG | build [--if-stale] | migrate | full
-  benchmark:   bench [secs]   (running wallpaper, live)
-               bench ID       (offline PROF: 300 frames at the biggest output size)
-               bench-copy     (last result as markdown -> clipboard, for Claude)"
+  benchmark:   bench [secs]                        the running wallpaper, live
+               bench ID [WxH]                      one background, offscreen
+               bench-all [--quick|--thorough] [ID...]   all backgrounds: table, history, HTML report
+               bench-baseline                      the latest results become the baseline
+               bench-check [--threshold PCT] [ID...]    measure, compare with the baseline, exit 1 if worse
+               bench-report                        latest results again, without measuring
+               bench-copy [all]                    last bench (or bench-all) as markdown -> clipboard
+  testing:     DYNB_BIN=FILE uses that binary and never builds; DYNB_SANDBOX=DIR keeps settings,
+               caches and results in DIR and allows only list and the offscreen benchmarks"
 here="$(cd "$(dirname "$0")" && pwd)"
 engine="$(dirname "$here")"; repo="$(dirname "$engine")"; bgdir="$repo/backgrounds"
-conf="$HOME/.config/dynb/settings"
+conf="${DYNB_SANDBOX:-$HOME/.config/dynb}/settings"
+case "$DYNB_SANDBOX:$1" in
+  :*|*:bench-all|*:bench-check|*:bench-baseline|*:bench-report|*:list) ;;
+  *:bench) case "$2" in *[!0-9]*) ;; *) echo "live bench is off in a sandbox" >&2; exit 1 ;; esac ;;
+  *) echo "'$1' is off in a sandbox" >&2; exit 1 ;;
+esac
 DEFAULT_BG=morning_city
 mkdir -p "$(dirname "$conf")"
 [ -f "$conf" ] || printf 'PRESET=%s\nFPS=30\nSPEED=1\nPRESETS=%s\nUPDATE=engine\n' $DEFAULT_BG $DEFAULT_BG > "$conf"
 . "$conf"
 grep -q "^PRESETS=" "$conf" || echo "PRESETS=$DEFAULT_BG" >> "$conf"
 grep -q "^UPDATE=" "$conf" || echo "UPDATE=engine" >> "$conf"
-rt="${XDG_RUNTIME_DIR:-/tmp}/dynb"; mkdir -p "$rt"
-cache="$HOME/.cache/dynb"; mkdir -p "$cache"
-target="${DYNB_TARGET:-$engine/target}"; bin="$target/release/dynb"
+rt="${DYNB_SANDBOX:-${XDG_RUNTIME_DIR:-/tmp}/dynb}"; mkdir -p "$rt"
+cache="${DYNB_SANDBOX:-$HOME/.cache/dynb}"; mkdir -p "$cache"
+state_dir="${DYNB_SANDBOX:-$HOME/.local/state/dynb}"
+target="${DYNB_TARGET:-$engine/target}"; bin="${DYNB_BIN:-$target/release/dynb}"
 # DYNB_TEST=1: never restart the wallpaper or pop notifications (scripted tests)
 note() { [ -z "$DYNB_TEST" ] && command -v notify-send >/dev/null && notify-send -a DynB "DynB" "$1"; echo "$1"; }
 die() { echo "$1" >&2; exit 1; }
@@ -64,6 +76,7 @@ stale() {
   [ -n "$(find "$bgdir" \( -name preview.png -o -name index.json -o -name README.md \) -prune -o -newer "$bin" -print -quit 2>/dev/null)" ]
 }
 build() {
+  [ -n "$DYNB_BIN" ] && { [ -x "$bin" ] || die "DYNB_BIN: no program at $bin"; return 0; }
   # binary-only install (release tarball): nothing to build
   [ -d "$engine/src" ] && [ -f "$engine/Cargo.toml" ] || { [ -x "$bin" ]; return; }
   [ "$1" = --if-stale ] && ! stale && return 0
@@ -321,7 +334,7 @@ bench_live() {
   local secs="${1:-20}" pid t0 t1 tck r peak=0 sum=0 n=0 cpu last="" samples out
   pid=$(pgrep -x dynb | head -1)
   [ -z "$pid" ] && { echo "DynB not running"; return 1; }
-  mkdir -p "$HOME/.local/state/dynb"
+  mkdir -p "$state_dir"
   samples=$(mktemp)
   tck=$(getconf CLK_TCK)
   t0=$(awk '{print $14+$15}' "/proc/$pid/stat")
@@ -359,34 +372,28 @@ bench_live() {
   } > "$out"
   rm -f "$samples"
   local line="$(date '+%F %H:%M') ${PRESET:-$DEFAULT_BG} @${FPS:-30}fps ${secs}s: CPU ${cpu}% RAM avg $(awk '$1=="rss_avg"{print $2}' "$out") MB peak $(awk '$1=="rss_peak"{print $2}' "$out") MB frame $(awk '$1=="total"{print $2}' "$out") ms"
-  echo "$line" >> "$HOME/.local/state/dynb/bench.log"
+  echo "$line" >> "$state_dir/bench.log"
   command -v notify-send >/dev/null && notify-send -a DynB "DynB benchmark" "$line"
   cat "$out"
 }
-# offline: DYNB_PROF render of ID (no compositor in the loop): 300 frames after 30 s of sim
+# offscreen suite (engine/tools/bench.py): suite CMD [ARGS]; results in $state_dir/bench
+suite() {
+  command -v python3 >/dev/null || die "the offscreen benchmark needs python3"
+  build --if-stale || die "build failed, see $rt/build.log"
+  DYNB_BIN="$bin" DYNB_STATE="$state_dir/bench" python3 "$engine/tools/bench.py" "$@"
+}
+# one background, offscreen, at the biggest output size; also the "last result" of the tray and store
 bench_offline() {
-  local id="$1" size prof out
+  local id="$1" size
   valid_id "$id"; present "$id" || die "no backgrounds/$id (ctl.sh install $id)"
   size=$(hyprctl monitors -j 2>/dev/null | python3 -c 'import json,sys; m=max(json.load(sys.stdin), key=lambda m: m["width"]*m["height"]); print("%dx%d" % (m["width"], m["height"]))' 2>/dev/null)
-  size=${2:-${size:-2560x1440}}
-  build --if-stale || die "build failed, see $rt/build.log"
-  prof=$(DYNB_PROF=1 "$bin" --preset "$id" --shot "$cache/bench_shot.png" 30 "$size" 2>&1) || { echo "$prof"; return 1; }
-  out="$rt/bench.txt"
-  {
-    echo "date $(date '+%F %H:%M')"
-    echo "mode offline PROF, 300 frames at $size after 30 s of sim, one output, no vsync"
-    sysinfo
-    echo "$prof" | awk '/^GPU /{sub(/^GPU /,""); n=index($0," | "); print "gl_renderer " substr($0,1,n-1); print "gl_version " substr($0,n+3)}'
-    echo "background $id v$(bg_version "$id")"
-    echo "$prof" | awk '$1=="PROF"{ if($2=="flush"||$2=="step"){x[$2]=$3} else { if(!($2 in ms)) o[++n]=$2; ms[$2]+=$3 } }
-      END{ for(k in ms) d+=ms[k]; for(i=1;i<=n;i++){k=o[i]; printf "part %s %.3f %.1f\n", k, ms[k], (d>0?ms[k]/d*100:0)}
-           printf "flush %.3f\nstep %.3f\ntotal %.3f\n", x["flush"], x["step"], d+x["flush"]+x["step"] }' | sort -k1,1 -k3,3nr
-  } > "$out"
-  cat "$out"
+  suite run "$id" --size "${2:-${size:-2560x1440}}" --kv "$rt/bench.part" || return 1
+  { echo "date $(date '+%F %H:%M')"; sysinfo; cat "$rt/bench.part"; } > "$rt/bench.txt"; rm -f "$rt/bench.part"
 }
 # last result as markdown for Claude -> clipboard
 bench_copy() {
   local f="$rt/bench.txt" out
+  if [ "$1" = all ]; then out=$(suite md) || return 1; else
   [ -f "$f" ] || { echo "no benchmark yet"; return 1; }
   out=$(python3 - "$f" <<'EOF'
 import sys
@@ -395,7 +402,7 @@ for l in open(sys.argv[1]):
     f = l.split()
     if not f: continue
     if f[0] == "part": parts.append(f[1:4])
-    elif f[0] in ("flush", "swap", "step", "total"): extra.append((f[0], f[1]))
+    elif f[0] in ("flush", "swap", "step", "total", "worst", "gpu"): extra.append((f[0], f[1]))
     else: kv[f[0]] = l.split(None, 1)[1].strip() if len(f) > 1 else ""
 g = kv.get
 o = ["DynB benchmark — paste this to Claude to optimize", ""]
@@ -418,6 +425,7 @@ o += [f"| {cap(k)} | {v} | |" for k, v in extra]
 print("\n".join(o))
 EOF
 )
+  fi
   if command -v wl-copy >/dev/null; then printf '%s\n' "$out" | wl-copy; echo "copied"; else printf '%s\n' "$out"; fi
   command -v notify-send >/dev/null && notify-send -a DynB "DynB" "Benchmark result copied (paste it to Claude)"
   return 0
@@ -454,7 +462,11 @@ case "$1" in
   migrate) migrate ;;
   full) full ;;
   bench) if [ -z "$2" ] || [[ "$2" =~ ^[0-9]+$ ]]; then bench_live "$2"; else bench_offline "$2" "$3"; fi ;;
-  bench-copy) bench_copy ;;
+  bench-all) suite run "${@:2}" ;;
+  bench-check) suite check "${@:2}" ;;
+  bench-baseline) suite baseline ;;
+  bench-report) suite show ;;
+  bench-copy) bench_copy "$2" ;;
   menu)
     s=$(state)
     case $s in running) first="󰏤  Pause" ;; paused) first="󰐊  Resume" ;; off) first="󰐊  Start" ;; esac

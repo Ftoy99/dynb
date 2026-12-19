@@ -20,7 +20,7 @@ backgrounds/<id>/
     engine/hyprland/ctl.sh preview my_bg [secs]       # render a PNG at 1920x1080
     engine/hyprland/ctl.sh use my_bg                  # run it as the wallpaper
     engine/hyprland/ctl.sh thumb my_bg                # write preview.png (640x360)
-    engine/hyprland/ctl.sh bench my_bg                # offline per-part cost
+    engine/hyprland/ctl.sh bench my_bg                # offscreen: cost per part
     engine/hyprland/ctl.sh bench-copy                 # result as markdown for Claude
 
 A folder you add yourself stays local (shown as "Local" in the store); nothing
@@ -77,12 +77,38 @@ a static `Cache` layer + one batched sprite layer.
   do not build a new paint per item.
 - No per-frame paths with many points, no per-frame gradients (`puff`,
   `radial_gradient`): bake them (`paint_puff`, `bake_radial`).
-- Trust the numbers, not the guess. Profile one frame per part:
+- Trust the numbers, not the guess: see Benchmarking. A part over ~0.05 ms is worth
+  a look; compare before/after shots. `DYNB_PROF=2 dynb --preset <id> --shot x.png 40
+  2560x1440` prints every GL counter per part.
 
-      DYNB_PROF=1 engine/target/release/dynb --preset <id> --shot /tmp/x.png 40 2560x1440
+## Benchmarking
 
-  prints PROF per part (ms/frame), flush, cpu and mem; `DYNB_PROF=2` adds GL call
-  counts. A part over ~0.05 ms is worth a look; compare before/after shots.
+    ctl.sh bench-all [--quick|--thorough] [ID...]   # measure, compare with last time, write report.html
+    ctl.sh bench-baseline                           # the latest results become the baseline
+    ctl.sh bench-check [--threshold PCT] [ID...]    # measure; exit code 1 if worse than the baseline
+    ctl.sh bench-report                             # latest results again
+    ctl.sh bench-copy all                           # the same as Markdown, to the clipboard
+
+The loop: `bench-baseline`, change one thing, `bench-check <id>`, look at the shots, then
+keep it or revert. Run `bench-check` before a commit.
+
+Each background is drawn offscreen with a fixed seed: 300 frames after 30 s of scene time,
+several times over. A frame's cost is its best repeat, so other programs drop out and spikes
+of the scene stay. `@engine` is an empty scene: the cost of the engine alone.
+
+- CPU ms: step + draw + flush, mean per frame. Aim for 0.3, the limit is 1. Worst frames
+  name the part behind a spike (often something baked on first use: bake it in `resize`).
+- GPU ms: time on the graphics card at full clock ("-" if the driver has no timer). The worst
+  GPU frame is the least certain number, as other windows draw at the same time.
+- Instructions, GL draws, upload and VRAM hardly move between runs, whatever the load.
+- `~` change within noise; `?` (`load?`) up to 15 % slower at the same instruction count: a
+  busy machine, or worse cache and memory use. A change must beat both 5 % and the measured
+  noise. `bench-check` measures slower ones again; a `?` that stays is listed but does not fail.
+- Parts are timed in a separate run that flushes after each one, then scaled to the whole frame.
+
+Numbers depend on the machine, so history and baseline stay on yours, in
+`~/.local/state/dynb/bench/` (no names or paths in them), and are only compared for the same
+CPU, GPU and size. None are in the repo.
 
 ## Perf rules
 
@@ -94,4 +120,4 @@ a static `Cache` layer + one batched sprite layer.
 - Do not merge concave or overlapping paths into one fill: the stencil pass gets
   slower than separate fills.
 - Keep `step` cheap (no allocation per frame); `draw` should not change state.
-- Check with `ctl.sh bench <id>` before and after a change.
+- Check with `ctl.sh bench-check <id>` after a change (baseline first, see Benchmarking).

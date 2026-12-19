@@ -8,6 +8,7 @@
 #[allow(dead_code)]
 mod api;
 mod backgrounds;
+mod bench;
 mod report;
 mod tray;
 
@@ -59,66 +60,6 @@ fn write_state(paused: bool) {
     let d = format!("{}/dynb", std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into()));
     let _ = std::fs::create_dir_all(&d);
     let _ = std::fs::write(format!("{d}/state"), if paused { "paused" } else { "running" });
-}
-
-
-/// GL call counters for `--shot` with DYNB_PROF=2: the femtovg loader hands out
-/// counting wrappers for the calls that make up flush cost. Off otherwise.
-mod glprof {
-    use std::{
-        ffi::c_void,
-        sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
-    };
-    pub const NAMES: [&str; 8] = ["draws", "verts", "tex", "unif", "fbo", "prog", "state", "vbytes"];
-    pub static CNT: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
-    pub fn snap() -> [u64; 8] {
-        std::array::from_fn(|i| CNT[i].load(Relaxed))
-    }
-    fn add(i: usize, n: u64) {
-        CNT[i].fetch_add(n, Relaxed);
-    }
-    macro_rules! hooks {
-        ($( $slot:ident $name:literal fn($($a:ident: $t:ty),*) $body:block )*) => {
-            $( pub static $slot: AtomicUsize = AtomicUsize::new(0); )*
-            mod w {
-                #[allow(unused_imports)]
-                use super::*;
-                $(
-                    #[allow(non_snake_case)]
-                    pub extern "system" fn $slot($($a: $t),*) {
-                        $body
-                        let f: extern "system" fn($($t),*) = unsafe { std::mem::transmute(super::$slot.load(Relaxed)) };
-                        f($($a),*)
-                    }
-                )*
-            }
-            /// wrap `real` if `name` is one we count
-            pub fn wrap(name: &str, real: *const c_void) -> *const c_void {
-                if real.is_null() { return real; }
-                $( if name == $name { $slot.store(real as usize, Relaxed); return w::$slot as *const c_void; } )*
-                real
-            }
-        };
-    }
-    hooks! {
-        DRAW_ARRAYS "glDrawArrays" fn(_m: u32, _f: i32, n: i32) { add(0, 1); add(1, n as u64); }
-        DRAW_ELEMENTS "glDrawElements" fn(_m: u32, n: i32, _t: u32, _o: *const c_void) { add(0, 1); add(1, n as u64); }
-        BIND_TEXTURE "glBindTexture" fn(_t: u32, _x: u32) { add(2, 1); }
-        UNIFORM4FV "glUniform4fv" fn(_l: i32, _n: i32, _v: *const f32) { add(3, 1); }
-        BIND_FB "glBindFramebuffer" fn(_t: u32, _f: u32) { add(4, 1); }
-        USE_PROGRAM "glUseProgram" fn(_p: u32) { add(5, 1); }
-        BUFFER_DATA "glBufferData" fn(_t: u32, n: isize, _d: *const c_void, _u: u32) { add(7, n as u64); }
-        STENCIL_FUNC "glStencilFunc" fn(_a: u32, _b: i32, _c: u32) { add(6, 1); }
-        STENCIL_OP "glStencilOp" fn(_a: u32, _b: u32, _c: u32) { add(6, 1); }
-        STENCIL_OP_SEP "glStencilOpSeparate" fn(_a: u32, _b: u32, _c: u32, _d: u32) { add(6, 1); }
-        STENCIL_MASK "glStencilMask" fn(_a: u32) { add(6, 1); }
-        COLOR_MASK "glColorMask" fn(_a: u8, _b: u8, _c: u8, _d: u8) { add(6, 1); }
-        BLEND_SEP "glBlendFuncSeparate" fn(_a: u32, _b: u32, _c: u32, _d: u32) { add(6, 1); }
-        ENABLE "glEnable" fn(_a: u32) { add(6, 1); }
-        DISABLE "glDisable" fn(_a: u32) { add(6, 1); }
-        ACTIVE_TEX "glActiveTexture" fn(_a: u32) { add(6, 1); }
-        SCISSOR "glScissor" fn(_a: i32, _b: i32, _c: i32, _d: i32) { add(6, 1); }
-    }
 }
 
 type Egl = egl::Instance<egl::Static>;
@@ -217,12 +158,19 @@ pub struct Config {
     pub window: bool,
     /// offscreen render: (png path, seconds, width, height, saved size)
     pub shot: Option<(String, f32, u32, u32, (u32, u32))>,
+    /// measure one background offscreen, print JSON
+    pub bench: Option<bench::Opts>,
 }
 
 fn parse_args() -> Config {
-    let mut c = Config { preset: "morning_city".into(), fps: 30.0, speed: 1.0, off: vec![], window: false, shot: None };
+    let mut c = Config { preset: "morning_city".into(), fps: 30.0, speed: 1.0, off: vec![], window: false, shot: None, bench: None };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut it = args.into_iter();
+    let wh = |s: Option<String>| -> Option<(u32, u32)> {
+        let s = s?;
+        let (a, b) = s.split_once('x')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    };
     while let Some(a) = it.next() {
         match a.as_str() {
             "--version" => {
@@ -240,11 +188,6 @@ fn parse_args() -> Config {
                 // --shot out.png SECS WxH [SAVE_WxH]: render at WxH, save (box-downscaled) at SAVE_WxH
                 let path = it.next().unwrap_or("shot.png".into());
                 let secs = it.next().and_then(|v| v.parse().ok()).unwrap_or(10.0);
-                let wh = |s: Option<String>| -> Option<(u32, u32)> {
-                    let s = s?;
-                    let (a, b) = s.split_once('x')?;
-                    Some((a.parse().ok()?, b.parse().ok()?))
-                };
                 let (w, h) = wh(it.next()).unwrap_or((1920, 1080));
                 let mut save = (w, h);
                 let mut peek = it.clone();
@@ -254,11 +197,21 @@ fn parse_args() -> Config {
                 }
                 c.shot = Some((path, secs, w, h, save));
             }
+            // --bench ID|@engine|list [--size WxH] [--secs S] [--frames N] [--detail]
+            "--bench" => c.bench.get_or_insert_default().id = it.next().unwrap_or("list".into()),
+            "--size" => c.bench.get_or_insert_default().size = wh(it.next()).unwrap_or((2560, 1440)),
+            "--secs" => c.bench.get_or_insert_default().secs = it.next().and_then(|v| v.parse().ok()).unwrap_or(30.0),
+            "--frames" => c.bench.get_or_insert_default().frames = it.next().and_then(|v| v.parse().ok()).unwrap_or(300).max(1),
+            "--detail" => c.bench.get_or_insert_default().detail = true,
             _ => {
                 eprintln!("dynb: unknown arg {a}");
                 std::process::exit(2);
             }
         }
+    }
+    if c.bench.as_ref().is_some_and(|b| b.id.is_empty()) {
+        eprintln!("dynb: --size, --secs, --frames and --detail need --bench ID");
+        std::process::exit(2);
     }
     c.fps = c.fps.clamp(30.0, 240.0);
     let id = backgrounds::resolve(&c.preset);
@@ -577,47 +530,16 @@ impl ProvidesRegistryState for App {
 delegate_registry!(App);
 smithay_client_toolkit::delegate_dispatch2!(App);
 
-/// user + system CPU seconds of the whole process
-fn cpu_secs() -> f64 {
-    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
-    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
-    let tv = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
-    tv(u.ru_utime) + tv(u.ru_stime)
-}
-
 /// Offscreen render for checks: step SECS at 30 Hz, draw, save PNG, print timing.
 fn shot(cfg: &Config) {
     let (path, secs, w, h, save) = cfg.shot.clone().unwrap();
-    let conn = Connection::connect_to_env().expect("no wayland display");
-    let egl = Rc::new(egl::Instance::new(egl::Static));
-    let display = unsafe { egl.get_display(conn.backend().display_ptr() as *mut c_void) }.expect("display");
-    egl.initialize(display).expect("init");
-    egl.bind_api(egl::OPENGL_ES_API).unwrap();
-    let attrs = [
-        egl::RED_SIZE, 8, egl::GREEN_SIZE, 8, egl::BLUE_SIZE, 8, egl::ALPHA_SIZE, 8, egl::STENCIL_SIZE, 8,
-        egl::SURFACE_TYPE, egl::PBUFFER_BIT, egl::RENDERABLE_TYPE, egl::OPENGL_ES3_BIT, egl::NONE,
-    ];
-    let config = egl.choose_first_config(display, &attrs).unwrap().expect("pbuffer config");
-    let ctx = egl.create_context(display, config, None, &[egl::CONTEXT_MAJOR_VERSION, 3, egl::NONE]).unwrap();
     // DYNB_OUTS=N: N same-size outputs as live (draw once, copy to the rest); the PNG is the last one
     let outs: usize = std::env::var("DYNB_OUTS").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
-    let surfs: Vec<egl::Surface> = (0..outs)
-        .map(|_| egl.create_pbuffer_surface(display, config, &[egl::WIDTH, w as i32, egl::HEIGHT, h as i32, egl::NONE]).unwrap())
-        .collect();
-    let surf = surfs[0];
-    egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
-    let e2 = egl.clone();
-    let breakdown = std::env::var("DYNB_PROF").is_ok_and(|v| v == "2");
-    let renderer = unsafe {
-        OpenGl::new_from_function(|n| {
-            let p = e2.get_proc_address(n).map_or(std::ptr::null(), |p| p as *const c_void);
-            if breakdown { glprof::wrap(n, p) } else { p }
-        })
-    }
-    .unwrap();
-    let mut canvas = Canvas::new(renderer).unwrap();
-    canvas.set_size(w, h, 1.0);
-    let glc = unsafe { glow::Context::from_loader_function(|n| egl.get_proc_address(n).map_or(std::ptr::null(), |p| p as *const c_void)) };
+    let prof = std::env::var("DYNB_PROF").ok();
+    let breakdown = prof.as_deref() == Some("2");
+    let mut off = bench::Offscreen::new(w, h, outs, breakdown);
+    let (egl, display, ctx, surfs) = (off.egl, off.display, off.ctx, off.surfs);
+    let (surf, canvas, glc) = (surfs[0], &mut off.canvas, &off.glc);
     let mut present_s = 0.0;
     let mut world = backgrounds::make_world(&cfg.preset, cfg, w as f32, h as f32);
     let dt = 1.0 / 30.0;
@@ -627,34 +549,26 @@ fn shot(cfg: &Config) {
         world.step(dt * cfg.speed);
     }
     let sim_ms = t0.elapsed().as_secs_f64() * 1000.0 / steps.max(1) as f64;
+    if prof.is_some() {
+        bench::print_prof(&mut world, canvas, glc, dt * cfg.speed, breakdown);
+        let g = report::gl_strings(&egl);
+        eprintln!("GPU {} | {}", g.0, g.1);
+    }
     let t1 = Instant::now();
     let n = 30;
-    let prof = std::env::var("DYNB_PROF").is_ok();
-    let n = if prof { 300 } else { n };
-    let mut flush_s = 0.0;
-    let mut step_s = 0.0;
-    for v in world.prof.iter_mut() { *v = 0.0; }
-    let cpu0 = cpu_secs();
     for _ in 0..n {
-        if prof {
-            let ts = Instant::now();
-            world.step(dt * cfg.speed);
-            step_s += ts.elapsed().as_secs_f64();
-        }
         if outs > 1 {
             egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
             canvas.set_size(w, h, 1.0);
         }
-        world.draw(&mut canvas, &glc);
-        let tf = Instant::now();
+        world.draw(canvas, glc);
         canvas.flush();
-        flush_s += tf.elapsed().as_secs_f64();
         if outs > 1 {
             // as live: blit the drawn back buffer into the others, then swap it
             let tp = Instant::now();
             for &o in &surfs[1..] {
                 egl.make_current(display, Some(o), Some(surf), Some(ctx)).unwrap();
-                unsafe { blit_screen(&glc, (w, h)) };
+                unsafe { blit_screen(glc, (w, h)) };
                 let _ = egl.swap_buffers(display, o);
             }
             egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
@@ -662,56 +576,8 @@ fn shot(cfg: &Config) {
             present_s += tp.elapsed().as_secs_f64();
         }
     }
-    if prof {
-        for (name, v) in world.part_names().iter().zip(world.prof.iter()) {
-            eprintln!("PROF {name:10} {:.3} ms", v * 1000.0 / n as f64);
-        }
-        eprintln!("PROF flush      {:.3} ms", flush_s * 1000.0 / n as f64);
-        eprintln!("PROF step       {:.3} ms", step_s * 1000.0 / n as f64);
-        unsafe { libc::malloc_trim(0) };
-        let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-        let kb = |k: &str| st.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).unwrap_or("?").to_string();
-        let mi = unsafe { libc::mallinfo2() };
-        eprintln!("PROF mem        rss {} kB, anon {} kB, file {} kB, heap used {} kB", kb("VmRSS:"), kb("RssAnon:"), kb("RssFile:"), mi.uordblks / 1024);
-        if outs > 1 {
-            eprintln!("PROF copy       {:.3} ms ({outs} outputs, copy + switch)", present_s * 1000.0 / n as f64);
-        }
-        // all threads (incl. Mesa's glthread and driver threads), per frame
-        eprintln!("PROF cpu        {:.3} ms", (cpu_secs() - cpu0) * 1000.0 / n as f64);
-        let g = report::gl_strings(&egl);
-        eprintln!("GPU {} | {}", g.0, g.1);
-    }
-    if breakdown {
-        // per part: CPU draw, flush when flushed alone, GL calls; flush after every part
-        let names = world.part_names();
-        let k = names.len();
-        let m = 60;
-        let mut fl = vec![0.0f64; k + 1];
-        let mut cn = vec![[0u64; 8]; k + 1];
-        for v in world.prof.iter_mut() { *v = 0.0; }
-        for _ in 0..m {
-            world.step(dt * cfg.speed);
-            let mut last = glprof::snap();
-            world.draw_with(&mut canvas, &glc, &mut |c, i| {
-                let t = Instant::now();
-                c.flush();
-                fl[i] += t.elapsed().as_secs_f64();
-                let now = glprof::snap();
-                for j in 0..8 { cn[i][j] += now[j] - last[j]; }
-                last = now;
-            });
-            let t = Instant::now();
-            canvas.flush();
-            fl[k] += t.elapsed().as_secs_f64();
-            let now = glprof::snap();
-            for j in 0..8 { cn[k][j] += now[j] - last[j]; }
-        }
-        eprintln!("BREAK {:10} {:>7} {:>7} {}", "part", "drawms", "flushms", glprof::NAMES.map(|n| format!("{n:>7}")).join(" "));
-        for i in 0..=k {
-            let (name, d) = if i < k { (names[i], world.prof[i]) } else { ("(rest)", 0.0) };
-            let c: Vec<String> = cn[i].iter().map(|v| format!("{:>7.0}", *v as f64 / m as f64)).collect();
-            eprintln!("BREAK {name:10} {:7.3} {:7.3} {}", d * 1000.0 / m as f64, fl[i] * 1000.0 / m as f64, c.join(" "));
-        }
+    if prof.is_some() && outs > 1 {
+        eprintln!("PROF copy       {:.3} ms ({outs} outputs, copy + switch)", present_s * 1000.0 / n as f64);
     }
     if outs > 1 {
         // the PNG is the last output: checks the copy
@@ -749,7 +615,7 @@ fn shot(cfg: &Config) {
             for _ in 0..every.max(1) {
                 world.step(dt * cfg.speed);
             }
-            world.draw(&mut canvas, &glc);
+            world.draw(canvas, glc);
             canvas.flush();
             let img = canvas.screenshot().expect("screenshot");
             let (buf, iw, ih) = img.into_contiguous_buf();
@@ -777,7 +643,12 @@ fn main() {
         // SAFETY: first thing in main, no other threads yet
         unsafe { std::env::set_var("mesa_glthread", "false") };
     }
+    let start = Instant::now();
     let cfg = parse_args();
+    if let Some(o) = &cfg.bench {
+        bench::run(&cfg, o, start);
+        return;
+    }
     if cfg.shot.is_some() {
         shot(&cfg);
         return;

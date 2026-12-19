@@ -128,7 +128,7 @@ Everything is scriptable through `engine/hyprland/ctl.sh`:
 ctl.sh start | stop | restart | pause
 ctl.sh fps 30
 ctl.sh install <id> | remove <id>
-ctl.sh bench [secs] | bench-copy
+ctl.sh bench [secs] | bench-all | bench-copy
 ctl.sh update
 ```
 
@@ -152,11 +152,11 @@ Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh mi
 
 | | Background | What you see | Cost |
 |---|---|---|---|
-| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** (default) | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~0.8 ms/frame |
-| <img src="docs/media/space.gif" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.7 ms/frame |
-| <img src="docs/media/opal.gif" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds slowly flowing into each other under drifting, twinkling specks. GPU shader. | ~0.1 ms/frame, the lightest |
+| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** (default) | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~0.4 ms/frame |
+| <img src="docs/media/space.gif" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.3 ms/frame |
+| <img src="docs/media/opal.gif" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds slowly flowing into each other under drifting, twinkling specks. GPU shader. | ~0.01 ms/frame, the lightest |
 
-Cost is CPU time per frame at 2560x1440 (`ctl.sh bench`); all run well under 10 % of one core at 60 fps.
+Cost is CPU time per frame at 2560x1440 on a Ryzen 7 5800X, measured offscreen (`ctl.sh bench-all`); all run well under 10 % of one core at 60 fps.
 
 ### Get more
 
@@ -182,7 +182,10 @@ Rules: original art only (no copied games, logos or brands), no network access, 
 ```sh
 ctl.sh bench 20      # measure for 20 s (read-only)
 ctl.sh bench-copy    # copy the result to the clipboard as a Markdown table
+ctl.sh bench-all     # every background, offscreen: CPU, GPU, memory, cost per part, history
 ```
+
+`bench-all` takes about 2 s per background, does not touch the running wallpaper, and writes a report page (its path is printed last). How to read it and use it while optimising: [backgrounds/README.md](backgrounds/README.md#benchmarking).
 
 The tray's Usage menu (Run benchmark, Copy last result) and the store do the same. The result has CPU (% of one core), RAM, drawn fps and the cost of each scene part per frame. A history line goes to `~/.local/state/dynb/bench.log`.
 

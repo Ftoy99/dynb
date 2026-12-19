@@ -41,7 +41,7 @@ package() {
   # same layout as the release tarball: ctl.sh/run.sh find everything relative to themselves
   install -Dm755 engine/target/release/dynb engine/target/release/dynb-store -t "$root/engine/target/release/"
   install -Dm755 engine/hyprland/run.sh engine/hyprland/ctl.sh -t "$root/engine/hyprland/"
-  install -Dm644 engine/tools/cpu.py -t "$root/engine/tools/"
+  install -Dm644 engine/tools/cpu.py engine/tools/bench.py -t "$root/engine/tools/"
   install -Dm644 engine/Cargo.toml -t "$root/engine/"
   install -Dm644 backgrounds/index.json -t "$root/backgrounds/"
   for d in backgrounds/*/; do

@@ -35,7 +35,7 @@
 //! self.atlas.draw(c, q, false, Color::hex("#ffd27a")); // one draw for all items
 //! ```
 //!
-//! Measure with `DYNB_PROF=1 dynb --preset <id> --shot out.png 40 2560x1440`.
+//! Measure with `ctl.sh bench <id>`.
 
 use super::util::Cv;
 use femtovg::{Color, DrawCommand, GlyphDrawCommands, ImageFlags, ImageId, Paint, Path, PixelFormat, Quad, RenderTarget};
