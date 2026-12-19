@@ -12,6 +12,8 @@ First release.
 - Native Rust wallpaper engine for Hyprland and other wlroots compositors: one Wayland layer-shell surface per monitor, GLES rendering, a single process.
 - Morning City, the default background: an early-morning violet, blue and pink alien-world city with commuters, a train, skyways, drones, bird flocks, steam, lamps and petals.
 - Satellite mesh crossing the sky, and periodic rocket launches.
+- Space background in the store: a slowly turning night sky over mountains and a lake, with zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, meteor showers, aurora with lake reflections and an observatory. The lightest background (~0.7 ms/frame).
+- Engine batching kit for backgrounds (baked sprites, batched fills); zero CPU while paused or covered by a fullscreen window.
 - Low CPU: FPS cap (30 to 120), and a pause that keeps the tray alive.
 - Tray icon: pause/resume, FPS, background, live usage, benchmark, store, restart, update check.
 - Store window (`dynb-store`, separate process): browse, install, use and remove backgrounds from the catalogue.
