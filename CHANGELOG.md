@@ -4,6 +4,8 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-19
+
 ### Added
 - Koi Pond, the new default background: a koi school, lily pads, frogs and a reef at night, with the starry sky mirrored in the water, paper lanterns, and a pond that freezes over in winter.
 - Engine: scene clock for day and night and seasons (`Env::hour`, `Env::year`); `--hour H` holds the time of day.
@@ -60,5 +62,6 @@ First release.
 - Release-only updates: the app updates from the latest official GitHub release, never from `main`. `ctl.sh migrate` moves an older checkout to the new layout.
 - Release workflow building a `linux-x86_64` tarball for every `vX.Y.Z` tag.
 
-[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Ftoy99/dynb/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Ftoy99/dynb/releases/tag/v1.0.0
