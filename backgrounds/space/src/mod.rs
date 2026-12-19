@@ -285,7 +285,10 @@ impl Part for Sky {
         c.rotate(a);
         let mut p = Path::new();
         p.rect(-rad_sky, -rad_sky, d as f32, d as f32);
-        c.fill_path(&p, &Paint::image(self.img.unwrap(), -rad_sky, -rad_sky, d as f32, d as f32, 0.0, 1.0));
+        // edges are off-screen: no AA fringe pass
+        let mut paint = Paint::image(self.img.unwrap(), -rad_sky, -rad_sky, d as f32, d as f32, 0.0, 1.0);
+        paint.set_anti_alias(false);
+        c.fill_path(&p, &paint);
         c.restore();
     }
 }
