@@ -2,7 +2,7 @@
 
 # dynb
 
-An animated wallpaper for Hyprland: a living alien-world city at early morning, drawn natively in Rust.
+**Dyn**amic **B**ackground: animated wallpapers for Hyprland, drawn natively in Rust. Pick a living alien-world city at early morning, a turning night sky over the mountains, or add your own.
 
 [![Latest release](https://img.shields.io/github/v/release/Ftoy99/dynb?sort=semver&label=release)](https://github.com/Ftoy99/dynb/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/Ftoy99/dynb)](LICENSE)
