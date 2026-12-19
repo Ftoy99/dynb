@@ -433,11 +433,11 @@ fn draw_bird(c: &mut Cv, hpx: f32, b: &Bird, x: f32, y: f32, flying: bool) {
     }
     // tail, rotated -15 deg about its centre
     c.save();
-    c.translate(-1.1 * u, -1.0 * u);
+    c.translate(-1.1 * u, -u);
     c.rotate((-15.0f32).to_radians());
     rrect(c, -0.5 * u, -0.25 * u, 1.0 * u, 0.5 * u, 0.2 * u, hexa("#2e3680", 1.0));
     c.restore();
-    rrect(c, -1.0 * u, -1.6 * u, 2.0 * u, 1.2 * u, 0.6 * u, hexa("#3a4290", 1.0));
+    rrect(c, -u, -1.6 * u, 2.0 * u, 1.2 * u, 0.6 * u, hexa("#3a4290", 1.0));
     rrect(c, -0.6 * u, -1.55 * u, 1.3 * u, 0.25 * u, 0.12 * u, hexa("#ff92cc", 0.5));
     // head + neck
     c.save();

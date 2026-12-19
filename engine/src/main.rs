@@ -908,14 +908,11 @@ fn pump(queue: &mut wayland_client::EventQueue<App>, app: &mut App, wake_fd: i32
         let mut buf = [0u8; 64];
         while unsafe { libc::read(wake_fd, buf.as_mut_ptr() as *mut c_void, buf.len()) } > 0 {}
     }
-    if let Some(g) = guard {
-        if r > 0 && pfd[1].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0 {
-            if let Err(wayland_client::backend::WaylandError::Io(e)) = g.read() {
-                if e.kind() != std::io::ErrorKind::WouldBlock {
+    if let Some(g) = guard
+        && r > 0 && pfd[1].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0
+            && let Err(wayland_client::backend::WaylandError::Io(e)) = g.read()
+                && e.kind() != std::io::ErrorKind::WouldBlock {
                     return false;
                 }
-            }
-        }
-    }
     queue.dispatch_pending(app).is_ok()
 }

@@ -189,7 +189,7 @@ fn new_agent(r: &mut Rng, p_dog: f32, id: usize, cyclist: bool, inside: bool) ->
     let lane = if cyclist { 0.85 + r.next() * 0.15 } else { r.next() };
     let speed = if cyclist { 0.06 + r.next() * 0.02 } else { 0.011 + r.next() * 0.007 };
     let lean_cd = 3.0 + r.next() * 8.0;
-    let phase = r.next() * 6.28;
+    let phase = r.next() * std::f32::consts::TAU;
     let tint = (r.next_f64() * 5.0).floor() as u32;
     let style = (r.next_f64() * 1e9).floor() as u32;
     let mut a = Agent {

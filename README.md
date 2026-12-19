@@ -2,7 +2,7 @@
 
 # DynB
 
-**Dyn**amic **B**ackground: animated wallpapers for Hyprland, drawn natively in Rust. Pick a living alien-world city at early morning, a turning night sky over the mountains, or add your own.
+DynB = **Dyn**amic **B**ackgrounds: animated live wallpapers for Hyprland and Wayland, drawn natively in Rust. Pick a living alien-world city at early morning, a turning night sky over the mountains, or add your own.
 
 [![Latest release](https://img.shields.io/github/v/release/Ftoy99/dynb?sort=semver&label=release)](https://github.com/Ftoy99/dynb/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/Ftoy99/dynb)](LICENSE)
@@ -140,7 +140,7 @@ Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh mi
 
 | | Background | What you see | Cost |
 |---|---|---|---|
-| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** (default) | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~1.3 ms/frame |
+| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** (default) | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~0.8 ms/frame |
 | <img src="docs/media/space.gif" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.7 ms/frame, the lightest |
 
 Cost is CPU time per frame at 2560x1440 (`ctl.sh bench`); both run well under 10 % of one core at 60 fps.
@@ -158,7 +158,7 @@ Anyone can add a background; each one is a self-contained folder, and the engine
 1. Fork the repo and clone your fork.
 2. `engine/hyprland/ctl.sh new <id> "<Name>"`: `<id>` is lowercase letters, digits and `_`.
 3. Write your parts in `backgrounds/<id>/src/` (API and perf rules: [backgrounds/README.md](backgrounds/README.md)). Check it with `ctl.sh preview <id>` and `ctl.sh use <id>`.
-4. `ctl.sh bench <id>`: keep it under ~1.5 ms/frame at 2560x1440 (Morning City's level).
+4. `ctl.sh bench <id>`: keep it under ~1 ms/frame at 2560x1440 (Morning City's level).
 5. `ctl.sh thumb <id>` (store preview, under 150 KB) and `ctl.sh index` (store catalogue).
 6. Open a pull request that touches only `backgrounds/<id>/` and `backgrounds/index.json`. Put the benchmark table (`ctl.sh bench-copy`) and a screenshot in the description.
 
@@ -186,8 +186,10 @@ To optimise, paste the copied table into Claude (or another assistant) together 
 
 ## Contributing and releasing
 
-Issues and pull requests are welcome. CI builds every push and pull request to `main`. New backgrounds: [backgrounds/README.md](backgrounds/README.md). Cutting a version: [RELEASING.md](RELEASING.md). Notes for AI agents: [AGENTS.md](AGENTS.md).
+Contributions, issues and ideas are welcome: new backgrounds, engine speed-ups, bug reports, or just a wish for a scene. [Open an issue](https://github.com/Ftoy99/dynb/issues/new) or a pull request. CI builds every push and pull request to `main`. New backgrounds: [backgrounds/README.md](backgrounds/README.md). Cutting a version: [RELEASING.md](RELEASING.md). Notes for AI agents: [AGENTS.md](AGENTS.md).
 
 ## License
 
 MIT, see [LICENSE](LICENSE). Made by Ftoy99.
+
+<sub>Keywords: live wallpaper, animated wallpaper, dynamic wallpaper, dynamic background, Hyprland wallpaper, Wayland wallpaper, wlr-layer-shell, Linux desktop, Rust, OpenGL, pixel city, night sky, aurora, Starlink, low CPU.</sub>

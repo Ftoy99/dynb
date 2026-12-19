@@ -65,13 +65,11 @@ fn repo_dir() -> PathBuf {
     if let Some(r) = std::env::var_os("DYNB_REPO") {
         return r.into();
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(r) = exe.ancestors().nth(4) {
-            if r.join("engine/hyprland/ctl.sh").exists() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(r) = exe.ancestors().nth(4)
+            && r.join("engine/hyprland/ctl.sh").exists() {
                 return r.to_path_buf();
             }
-        }
-    }
     home().join("dynb")
 }
 
@@ -419,7 +417,7 @@ impl Store {
     }
 
     fn card(&mut self, ui: &mut egui::Ui, p: &Preset) {
-        let is_inst = self.installed.iter().any(|x| *x == p.id);
+        let is_inst = self.installed.contains(&p.id);
         let is_cur = self.current == p.id;
         let is_inst = is_inst || p.local;
         let is_default = p.default || p.id == DEFAULT_PRESET;
@@ -502,12 +500,11 @@ impl Store {
                 if ui.add_enabled(!busy, egui::Button::new("Check now")).clicked() {
                     ctl_job(vec!["check".into()], self.check_job.clone(), ui.ctx().clone());
                 }
-                if let Some(tag) = update_available() {
-                    if accent_button(ui, &format!("Update available ({tag})"), PINK).clicked() {
+                if let Some(tag) = update_available()
+                    && accent_button(ui, &format!("Update available ({tag})"), PINK).clicked() {
                         ctl_detached(&["update"]);
                         self.note = format!("updating to {tag}: download, rebuild, restart (installed backgrounds unchanged)");
                     }
-                }
                 let shown = match job {
                     Job::Running(_) => "checking…".to_string(),
                     Job::Done(r) => r,

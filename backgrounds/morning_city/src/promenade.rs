@@ -394,7 +394,7 @@ fn paint_head(c: &mut Cv, s: f32, lv: f32) {
     cap.quad_to(10.0 * s, -28.0 * s, 0.0, -34.0 * s);
     cap.quad_to(-10.0 * s, -28.0 * s, -17.0 * s, -17.0 * s);
     cap.close();
-    cap.rect(-1.0 * s, -44.0 * s, 2.0 * s, 11.0 * s);
+    cap.rect(-s, -44.0 * s, 2.0 * s, 11.0 * s);
     c.fill_path(&cap, &Paint::color(Color::hex("#151a48")));
     // swept arm: 9x2.2 rect rotated 28 deg about its centre
     c.save();
@@ -629,7 +629,7 @@ impl Promenade {
         if self.vend_img.is_none() {
             self.vend_img = load_png(c, VENDING_PNG);
         }
-        let mh = 0.2 * h;
+        let mh = 0.2 * h; // art is 512x768
         let vh = mh / (1245.0 / 1536.0);
         let vw = vh * 1024.0 / 1536.0;
         let vx = VEND_X * w - vw / 2.0;
@@ -658,7 +658,7 @@ fn load_png(c: &mut Cv, bytes: &[u8]) -> Option<ImageId> {
     if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
         return None;
     }
-    let px: Vec<RGBA8> = buf[..info.buffer_size()].chunks_exact(4).map(|p| RGBA8::new(p[0], p[1], p[2], p[3])).collect();
+    let px: Vec<RGBA8> = buf[..info.buffer_size()].as_chunks::<4>().0.iter().map(|p| RGBA8::new(p[0], p[1], p[2], p[3])).collect();
     let img = Img::new(px, info.width as usize, info.height as usize);
     c.create_image(img.as_ref(), ImageFlags::GENERATE_MIPMAPS).ok()
 }

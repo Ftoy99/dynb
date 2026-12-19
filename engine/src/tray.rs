@@ -162,13 +162,11 @@ fn repo_dir() -> std::path::PathBuf {
     if let Some(r) = std::env::var_os("DYNB_REPO") {
         return r.into();
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(r) = exe.ancestors().nth(4) {
-            if r.join("engine/hyprland/ctl.sh").exists() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(r) = exe.ancestors().nth(4)
+            && r.join("engine/hyprland/ctl.sh").exists() {
                 return r.to_path_buf();
             }
-        }
-    }
     std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("dynb")
 }
 
@@ -215,11 +213,10 @@ fn pixmap(size: i32, paused: bool) -> Icon {
             }
             if paused {
                 // two pause bars
-                if (0.36..0.46).contains(&fx) || (0.54..0.64).contains(&fx) {
-                    if (0.28..0.72).contains(&fy) {
+                if ((0.36..0.46).contains(&fx) || (0.54..0.64).contains(&fx))
+                    && (0.28..0.72).contains(&fy) {
                         c = [1.0, 1.0, 1.0];
                     }
-                }
             }
             let a = (edge * if paused { 0.85 } else { 1.0 } * 255.0) as u8;
             data.extend_from_slice(&[a, (c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8]);
@@ -374,12 +371,11 @@ impl ksni::Tray for DynbTray {
                 submenu: vec![RadioGroup {
                     selected: sel_preset,
                     select: Box::new(|t: &mut Self, i| {
-                        if let Some((p, _)) = t.installed.get(i).cloned() {
-                            if t.sh.preset.lock().map(|c| *c != p).unwrap_or(false) {
+                        if let Some((p, _)) = t.installed.get(i).cloned()
+                            && t.sh.preset.lock().map(|c| *c != p).unwrap_or(false) {
                                 set_setting("PRESET", &p);
                                 restart_script("");
                             }
-                        }
                     }),
                     options: self.installed.iter().map(|p| RadioItem { label: p.1.clone(), ..Default::default() }).collect(),
                 }

@@ -175,7 +175,7 @@ impl Mesh {
 
     fn vis_x(&self, i: usize) -> bool {
         let x = self.sats[i].x;
-        x >= -0.04 && x <= 1.04
+        (-0.04..=1.04).contains(&x)
     }
 
     fn edge_slot(&self, a: usize, b: usize) -> Option<usize> {
@@ -345,8 +345,8 @@ impl Mesh {
                     up = false;
                 }
                 let path = self.path(src, dst);
-                if let Some(path) = path {
-                    if path.len() > 1 {
+                if let Some(path) = path
+                    && path.len() > 1 {
                         self.msgs.push(Msg { path, at: 0, clock: if up { -0.35 } else { 0.0 }, color: self.color_idx });
                         if up {
                             self.uplink = Uplink { on: 1.0, sat: src as i32, color: self.color_idx };
@@ -354,7 +354,6 @@ impl Mesh {
                             self.sats[src].glint = 1.0;
                         }
                     }
-                }
             }
         }
         let mut k = self.msgs.len();

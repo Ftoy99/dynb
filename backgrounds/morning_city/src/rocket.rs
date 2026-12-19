@@ -374,7 +374,7 @@ impl Part for Rocket {
                 self.trail_tick = 0;
             }
             let (id, _, _) = self.trail.unwrap();
-            if self.trail_tick % TRAIL_EVERY == 0 {
+            if self.trail_tick.is_multiple_of(TRAIL_EVERY) {
                 c.save();
                 c.reset_transform();
                 c.set_render_target(RenderTarget::Image(id));

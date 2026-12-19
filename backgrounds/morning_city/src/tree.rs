@@ -330,7 +330,7 @@ impl Tree {
                     c.rotate(rot.to_radians());
                     let mut r = Rng::new(SEED * 31 + k as u32 * 7 + 1);
                     for _ in 0..120 {
-                        let a = r.next_f64() as f32 * 6.283;
+                        let a = r.next_f64() as f32 * std::f32::consts::TAU;
                         let d = (r.next_f64() as f32).sqrt() * rad;
                         let x = a.cos() * d * 1.15;
                         let y = a.sin() * d * 0.8;
@@ -407,7 +407,7 @@ fn bake_box(c: &mut Cv, bb: (f32, f32, f32, f32), f: impl FnOnce(&mut Cv)) -> Sp
 #[allow(clippy::too_many_arguments)]
 fn grow(r: &mut Rng, b: &mut Vec<Branch>, t: &mut Vec<usize>, parent: i32, rel: f32, len: f32, th: f32, d: u32) {
     let i = b.len();
-    let ph = r.next() * 6.28;
+    let ph = r.next() * std::f32::consts::TAU;
     let fr = 0.6 + r.next() * 0.7;
     let amp = 0.4 + r.next() * 0.6;
     b.push(Branch { p: parent, rel, len, th, d, ph, fr, amp });
