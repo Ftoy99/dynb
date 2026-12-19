@@ -30,7 +30,7 @@ fn star_col(r: &mut Rng, a: f32) -> Color {
 
 /// Milky Way centre line: y fraction at x fraction (a gentle diagonal arc)
 fn band_y(u: f32) -> f32 {
-    0.95 - 0.85 * u + 0.12 * (u * 3.0).sin()
+    1.22 - 0.55 * u + 0.05 * (u * 3.0).sin()
 }
 
 fn soft(c: &mut Cv, x: f32, y: f32, r: f32, col: Color) {
@@ -112,7 +112,7 @@ fn paint_galaxies(c: &mut Cv, w: f32, h: f32, r: &mut Rng) {
     soft(c, 0.0, 0.0, gr * 0.08, hexa("#fffaf0", 0.8));
     c.restore();
     // edge-on
-    let (ex, ey, er) = (0.88 * w, 0.80 * h, 0.05 * h);
+    let (ex, ey, er) = (0.90 * w, 0.40 * h, 0.05 * h);
     c.save();
     c.translate(ex, ey);
     c.rotate(-0.35);
@@ -228,8 +228,12 @@ impl Part for Sky {
             for _ in 0..900 {
                 let u = r.next();
                 let off = (r.next() - 0.5) * 0.03 + 0.012 * (u * 17.0).sin() + 0.006 * (u * 43.0).sin();
+                // broken up, not one continuous rift
+                if (u * 9.0).sin() + 0.7 * (u * 23.0 + 1.3).sin() < 0.4 {
+                    continue;
+                }
                 let (x, y) = (u * w, (band_y(u) + off) * h);
-                soft(c, x, y, r.range(0.004, 0.014) * diag, hexa("#03040b", 0.16));
+                soft(c, x, y, r.range(0.004, 0.012) * diag, hexa("#03040b", 0.06));
             }
             // field stars: many faint, few bright (rough power law)
             for _ in 0..7000 {
