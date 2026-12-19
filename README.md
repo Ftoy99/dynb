@@ -93,7 +93,9 @@ exec-once = ~/dynb/engine/hyprland/run.sh
 or, with a Lua config:
 
 ```lua
-hl.exec_once(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
+hl.on("hyprland.start", function()
+    hl.exec_cmd(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
+end)
 ```
 
 Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/releases/latest) as `dynb-vX.Y.Z-linux-x86_64.tar.gz`. `tar -xzf dynb-vX.Y.Z-linux-x86_64.tar.gz -C ~` gives `~/dynb` with the same layout as the repo, ready to run (no Rust needed). It starts with Koi Pond; installing another from the store is instant. It updates itself like the source install, by downloading the next signed release instead of building it. (v1.0.0 cannot: download once by hand.)

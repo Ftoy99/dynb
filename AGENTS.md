@@ -46,12 +46,15 @@ tag=$(curl -fsSL https://api.github.com/repos/Ftoy99/dynb/releases/latest \
 echo "$tag"                              # check: matches ^v[0-9]+\.[0-9]+\.[0-9]+$
 ```
 
-`/releases/latest` never returns drafts or prereleases. If the API is rate-limited, use git instead (stable tags only):
+`/releases/latest` never returns drafts or prereleases. Cross-check it against the newest stable tag in git:
 
 ```sh
-tag=$(git ls-remote --tags --refs --sort=-v:refname https://github.com/Ftoy99/dynb.git 'v*' \
+newest=$(git ls-remote --tags --refs --sort=-v:refname https://github.com/Ftoy99/dynb.git 'v*' \
       | awk -F/ '{print $3}' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+echo "$newest"                           # check: same as $tag
 ```
+
+If they differ, a release is being published or the API answer is cached (about a minute): wait two minutes and run both again. Still different: stop and ask the user. If the API is rate-limited, use `tag=$newest`.
 
 ## 3. Clone (sparse, release tag only)
 
@@ -78,7 +81,7 @@ The sparse set holds the engine and the default background only; `ctl.sh install
 cd ~/dynb/engine && cargo build --release
 ```
 
-Takes a few minutes the first time. Check:
+Takes from under a minute to a few minutes the first time. Check:
 
 ```sh
 test -x ~/dynb/engine/target/release/dynb && test -x ~/dynb/engine/target/release/dynb-store && echo ok
@@ -86,7 +89,7 @@ test -x ~/dynb/engine/target/release/dynb && test -x ~/dynb/engine/target/releas
 
 ## 5. Autostart (ask first)
 
-Show the user this and ask where their config is. Do not write it yourself unless they say yes.
+Find the live config: `hyprctl systeminfo | grep configProvider` says `lua` when Hyprland uses `hyprland.lua`; otherwise it is `hyprland.conf`. Both files can exist, only one is used. Show the user the line for that file. Do not write it yourself unless they say yes.
 
 `~/.config/hypr/hyprland.conf`:
 
@@ -94,11 +97,21 @@ Show the user this and ask where their config is. Do not write it yourself unles
 exec-once = ~/dynb/engine/hyprland/run.sh
 ```
 
-Lua config:
+`~/.config/hypr/hyprland.lua` (if it already has a `hyprland.start` block, add only the `hl.exec_cmd` line there):
 
 ```lua
-hl.exec_once(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
+hl.on("hyprland.start", function()
+    hl.exec_cmd(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
+end)
 ```
+
+If another wallpaper program (hyprpaper, swww) also starts at login, the one that starts last is drawn on top. Start DynB a few seconds later, with this command in place of the plain path:
+
+```sh
+bash -c "sleep 3; exec $HOME/dynb/engine/hyprland/run.sh"
+```
+
+In Lua, escape the inner quotes: `hl.exec_cmd("bash -c \"sleep 3; exec $HOME/dynb/engine/hyprland/run.sh\"")`.
 
 ## 6. Start
 
@@ -112,7 +125,7 @@ sleep 3
 ```sh
 pgrep -x dynb                                  # a PID
 hyprctl layers | grep -i dynb                  # one background layer per monitor
-busctl --user list | grep -i StatusNotifierItem   # tray item registered
+busctl --user list | grep StatusNotifierItem | grep -w dynb   # DynB's own tray item, not another app's
 ~/dynb/engine/hyprland/ctl.sh bench 10         # prints cpu, rss_avg, fps, per-part costs
 ```
 
@@ -133,7 +146,7 @@ Moves to the latest release tag (refused if it is not signed with the DynB relea
 rm -rf ~/dynb ~/.config/dynb ~/.cache/dynb ~/.local/state/dynb "${XDG_RUNTIME_DIR:-/tmp}/dynb"
 ```
 
-Then ask the user to remove the `exec-once` line from their Hyprland config (or remove it with their OK).
+Then ask the user to remove the autostart line from their Hyprland config (or remove it with their OK).
 
 ## Do not
 
