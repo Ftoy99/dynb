@@ -1,6 +1,6 @@
 //! Port of common/Promenade.qml + common/Lamp.qml + sim.js createFlicker/stepFlicker.
 //! Foreground promenade: tiled walkway, railing, overflowing bin, white flag on
-//! the railing, 5 flickering street lamps with light cones and pools, the vending
+//! the railing, 3 flickering street lamps with light cones and pools, the vending
 //! machine (display flicker), and the owned tree / pigeons / people.
 //!
 //! Layers (same depth order as the QML items):
@@ -14,13 +14,14 @@ use super::pigeons::Pigeons;
 use super::tree::Tree;
 use super::util::{fill_rect, hexa, rgba, Cache, Cv, Rng};
 use super::{Env, Part};
-use femtovg::{imgref::Img, rgb::RGBA8, Color, ImageFlags, ImageId, Paint, Path};
+use femtovg::{imgref::Img, rgb::RGBA8, Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
 
 const WALK_Y: f32 = 0.905;
 const RAIL_TOP: f32 = 0.842;
 const VEND_X: f32 = 0.86;
 const BIN_X: f32 = 0.405;
-const LAMP_XS: [f32; 5] = [0.2, 0.36, 0.53, 0.7, 0.975];
+// user 12-19: 3 lamps, spaced wider (was 5: 0.2 0.36 0.53 0.7 0.975)
+const LAMP_XS: [f32; 3] = [0.22, 0.52, 0.77];
 const HEAD_Y: f32 = 0.47;
 const POOL_Y: f32 = WALK_Y + 0.03;
 
@@ -91,12 +92,58 @@ struct Lamp {
     moth_spread: f32,
 }
 
+/// pre-rendered image placed at integer screen coordinates
+struct Spr {
+    img: ImageId,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+struct LampSpr {
+    ground: Spr,
+    halo: Spr,
+    body: Spr,
+    glow: Spr,
+    top: Spr,
+}
+
+/// paint `f` (local coordinates, origin = world point (ax, ay)) into an image covering
+/// local box x0..x1, y0..y1. The image is later blitted at integer pixels, so the result
+/// matches direct drawing at (ax, ay).
+#[allow(clippy::too_many_arguments)]
+fn bake(c: &mut Cv, ax: f32, ay: f32, x0: f32, y0: f32, x1: f32, y1: f32, f: impl FnOnce(&mut Cv)) -> Spr {
+    let (ix, iy) = (ax.floor(), ay.floor());
+    let (ox, oy) = ((x0 + ax - ix).floor() - 1.0, (y0 + ay - iy).floor() - 1.0);
+    let (w, h) = (((x1 + ax - ix).ceil() + 1.0 - ox).max(2.0), ((y1 + ay - iy).ceil() + 1.0 - oy).max(2.0));
+    let img = c
+        .create_image_empty(w as usize, h as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
+        .expect("lamp sprite");
+    c.set_render_target(RenderTarget::Image(img));
+    c.clear_rect(0, 0, w as u32, h as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+    c.save();
+    c.translate(ax - ix - ox, ay - iy - oy);
+    f(c);
+    c.restore();
+    c.set_render_target(RenderTarget::Screen);
+    Spr { img, x: ix + ox, y: iy + oy, w, h }
+}
+fn blit(c: &mut Cv, s: &Spr, alpha: f32) {
+    let mut p = Path::new();
+    p.rect(s.x, s.y, s.w, s.h);
+    let mut pi = Paint::image(s.img, s.x, s.y, s.w, s.h, 0.0, alpha);
+    pi.set_anti_alias(false);
+    c.fill_path(&p, &pi);
+}
+
 pub struct Promenade {
     seed: u32,
     tree: Tree,
     pigeons: Pigeons,
     people: People,
     lamps: Vec<Lamp>,
+    spr: Vec<LampSpr>,
+    spr_key: (f32, f32),
     vend_flick: Flicker,
     vend_level: f32,
     vend_flash: f32,
@@ -112,7 +159,7 @@ impl Promenade {
     #[allow(clippy::too_many_arguments, unused_variables)]
     pub fn new(seed: u32) -> Self {
         // (seed offset, rate, depth, outRate); depth default 0.7
-        let cfg = [(1, 0.04, 0.7, 0.004), (2, 0.03, 0.7, 0.003), (3, 0.35, 0.9, 0.03), (4, 0.05, 0.7, 0.005), (6, 0.08, 0.6, 0.008)];
+        let cfg = [(1, 0.04, 0.7, 0.004), (3, 0.35, 0.9, 0.03), (6, 0.08, 0.6, 0.008)]; // middle lamp = bad bulb
         let lamps = cfg
             .iter()
             .map(|&(o, rate, depth, out)| Lamp { flick: Flicker::new(seed + o, rate, depth, out), level: 1.0, moth_spread: 1.0 })
@@ -123,6 +170,8 @@ impl Promenade {
             pigeons: Pigeons::new(seed + 5, BIN_X, 2, 3, 3, WALK_Y + 0.006 - RAIL_TOP),
             people: People::new(seed, 7, VEND_X, 2),
             lamps,
+            spr: vec![],
+            spr_key: (0.0, 0.0),
             vend_flick: Flicker::new(seed + 7, 0.08, 0.4, 0.0),
             vend_level: 1.0,
             vend_flash: 0.0,
@@ -243,7 +292,7 @@ fn paint_fg(c: &mut Cv, seed: u32) {
     c.fill_path(&k, &Paint::color(Color::hex("#ffd2ea")));
 }
 
-/// Lamp.qml static parts below the halo: post, collars, base, base rim (all 5 lamps)
+/// Lamp.qml static parts below the halo: post, collars, base, base rim (all lamps)
 fn paint_posts(c: &mut Cv) {
     let (w, h) = (c.width() as f32, c.height() as f32);
     let s = h / 1440.0;
@@ -359,11 +408,13 @@ impl Promenade {
         c.restore();
     }
 
-    /// light cones + ground pools (behind the posts)
-    fn draw_lamp_light(&self, c: &mut Cv, env: &Env) {
+    /// bake the per-lamp sprites (cone + pool, halo, lantern body, glow, cap + arm)
+    fn bake_lamps(&mut self, c: &mut Cv, env: &Env) {
         let (w, h, s) = (env.w, env.h, env.s);
         let head_off = (HEAD_Y - WALK_Y) * h;
         let pool_off = (POOL_Y - WALK_Y) * h;
+        let rr = 0.16 * h;
+        let rw = 0.22 * h;
         let cone = Paint::linear_gradient_stops(
             0.0,
             head_off + 30.0 * s,
@@ -371,7 +422,6 @@ impl Promenade {
             pool_off,
             [(0.0, hexa("#ffc2e6", 0x40 as f32 / 255.0)), (0.6, hexa("#ffb0dc", 0x14 as f32 / 255.0)), (1.0, hexa("#ffb0dc", 0.0))],
         );
-        let rw = 0.22 * h;
         let pool = Paint::radial_gradient_stops(
             0.0,
             0.0,
@@ -384,37 +434,6 @@ impl Promenade {
                 (1.0, rgba(255, 150, 210, 0.0)),
             ],
         );
-        for (i, lamp) in self.lamps.iter().enumerate() {
-            let lv = lamp.level.clamp(0.0, 1.0);
-            if lv <= 0.001 {
-                continue;
-            }
-            c.save();
-            c.translate(LAMP_XS[i] * w, WALK_Y * h);
-            c.set_global_alpha(0.85 * lv);
-            let mut p = Path::new();
-            p.move_to(-12.0 * s, head_off + 28.0 * s);
-            p.line_to(12.0 * s, head_off + 28.0 * s);
-            p.line_to(0.15 * h, pool_off);
-            p.line_to(-0.15 * h, pool_off);
-            p.close();
-            c.fill_path(&p, &cone);
-            // pool: radial gradient squashed to 0.17 of its width
-            c.set_global_alpha(lv);
-            c.translate(0.0, pool_off);
-            c.scale(1.0, 0.17);
-            let mut q = Path::new();
-            q.rect(-rw, -rw, 2.0 * rw, 2.0 * rw);
-            c.fill_path(&q, &pool);
-            c.restore();
-        }
-    }
-
-    /// halo, lantern, moths
-    fn draw_lamp_heads(&self, c: &mut Cv, env: &Env) {
-        let (w, h, s) = (env.w, env.h, env.s);
-        let head_off = (HEAD_Y - WALK_Y) * h;
-        let rr = 0.16 * h;
         let halo = Paint::radial_gradient_stops(
             0.0,
             0.0,
@@ -451,43 +470,103 @@ impl Promenade {
         cap.quad_to(-10.0 * s, -28.0 * s, -17.0 * s, -17.0 * s);
         cap.close();
         cap.rect(-1.0 * s, -44.0 * s, 2.0 * s, 11.0 * s);
-        for (i, lamp) in self.lamps.iter().enumerate() {
-            let lv = lamp.level.clamp(0.0, 1.0);
-            let (lx, ly) = (LAMP_XS[i] * w, WALK_Y * h + head_off);
-            c.save();
-            c.translate(lx, ly);
-            // halo
-            if lv > 0.001 {
-                c.set_global_alpha(lv);
+        let gy = WALK_Y * h;
+        let hy = gy + head_off;
+        let mut v = Vec::new();
+        for &lx in LAMP_XS.iter() {
+            let lx = lx * w;
+            // ground group: cone then pool, baked at full level (blit alpha = level)
+            let ground = bake(c, lx, gy, (-0.22 * h).min(-rw), head_off + 28.0 * s, rw, pool_off + rw * 0.17, |c| {
+                c.save();
+                c.set_global_alpha(0.85);
+                let mut p = Path::new();
+                p.move_to(-12.0 * s, head_off + 28.0 * s);
+                p.line_to(12.0 * s, head_off + 28.0 * s);
+                p.line_to(0.15 * h, pool_off);
+                p.line_to(-0.15 * h, pool_off);
+                p.close();
+                c.fill_path(&p, &cone);
+                c.set_global_alpha(1.0);
+                c.translate(0.0, pool_off);
+                c.scale(1.0, 0.17);
+                let mut q = Path::new();
+                q.rect(-rw, -rw, 2.0 * rw, 2.0 * rw);
+                c.fill_path(&q, &pool);
+                c.restore();
+            });
+            let halo_s = bake(c, lx, hy, -rr, -rr, rr, rr, |c| {
                 let mut p = Path::new();
                 p.rect(-rr, -rr, 2.0 * rr, 2.0 * rr);
                 c.fill_path(&p, &halo);
-                c.set_global_alpha(1.0);
-            }
-            // lantern
-            rrect(c, -9.0 * s, 24.0 * s, 18.0 * s, 6.0 * s, 3.0 * s, Color::hex("#181d4c"));
-            c.fill_path(&shell, &shell_fill);
-            c.stroke_path(&shell, &Paint::color(Color::hex("#171c4a")).with_line_width(2.2 * s));
-            if lv > 0.001 {
-                c.set_global_alpha(lv);
+            });
+            let body = bake(c, lx, hy, -18.0 * s, -20.0 * s, 18.0 * s, 31.0 * s, |c| {
+                rrect(c, -9.0 * s, 24.0 * s, 18.0 * s, 6.0 * s, 3.0 * s, Color::hex("#181d4c"));
+                c.fill_path(&shell, &shell_fill);
+                c.stroke_path(&shell, &Paint::color(Color::hex("#171c4a")).with_line_width(2.2 * s));
+            });
+            let glow_s = bake(c, lx, hy, -12.0 * s, -18.0 * s, 12.0 * s, 24.0 * s, |c| {
                 c.fill_path(&glow, &glow_fill);
-                c.set_global_alpha(1.0);
+            });
+            let top = bake(c, lx, hy, -18.0 * s, -45.0 * s, 18.0 * s, -10.0 * s, |c| {
+                c.fill_path(&cap, &Paint::color(Color::hex("#151a48")));
+                // swept arm: 9x2.2 rect rotated 28 deg about its centre
+                c.save();
+                c.translate(6.0 * s + 4.5 * s, -28.0 * s + 1.1 * s);
+                c.rotate(28f32.to_radians());
+                rrect(c, -4.5 * s, -1.1 * s, 9.0 * s, 2.2 * s, 1.1 * s, hexa("#ff9ad0", 0.5));
+                c.restore();
+            });
+            v.push(LampSpr { ground, halo: halo_s, body, glow: glow_s, top });
+        }
+        self.spr = v;
+        self.spr_key = (w, h);
+    }
+
+    /// light cones + ground pools (behind the posts)
+    fn draw_lamp_light(&mut self, c: &mut Cv, env: &Env) {
+        if self.spr_key != (env.w, env.h) {
+            self.bake_lamps(c, env);
+        }
+        for (i, lamp) in self.lamps.iter().enumerate() {
+            let lv = lamp.level.clamp(0.0, 1.0);
+            if lv > 0.001 {
+                blit(c, &self.spr[i].ground, lv);
+            }
+        }
+    }
+
+    /// halo, lantern, moths
+    fn draw_lamp_heads(&self, c: &mut Cv, env: &Env) {
+        let (w, h, s) = (env.w, env.h, env.s);
+        let head_off = (HEAD_Y - WALK_Y) * h;
+        for (i, lamp) in self.lamps.iter().enumerate() {
+            let lv = lamp.level.clamp(0.0, 1.0);
+            let sp = &self.spr[i];
+            let (lx, ly) = (LAMP_XS[i] * w, WALK_Y * h + head_off);
+            if lv > 0.001 {
+                blit(c, &sp.halo, lv);
+            }
+            blit(c, &sp.body, 1.0);
+            c.save();
+            c.translate(lx, ly);
+            if lv > 0.001 {
+                c.restore();
+                blit(c, &sp.glow, lv);
+                c.save();
+                c.translate(lx, ly);
                 rrect(c, -3.0 * s, -10.0 * s, 6.0 * s, 20.0 * s, 3.0 * s, hexa("#ffffff", lv * 0.9));
             }
             if lv > 0.04 && lv < 0.5 {
                 rrect(c, -1.6 * s, -3.0 * s, 3.2 * s, 7.0 * s, 1.6 * s, hexa("#ffd2ec", 0.85));
             }
             rrect(c, -8.0 * s, -14.0 * s, 2.2 * s, 26.0 * s, 1.1 * s, hexa("#ffffff", 0.16 + 0.22 * lv));
-            c.fill_path(&cap, &Paint::color(Color::hex("#151a48")));
+            c.restore();
+            blit(c, &sp.top, 1.0);
+            c.save();
+            c.translate(lx, ly);
             let mut fin = Path::new();
             fin.circle(0.0, -46.0 * s + 2.6 * s, 2.6 * s);
             c.fill_path(&fin, &Paint::color(hexa("#ff9ad0", 0.5 + 0.5 * lv)));
-            // swept arm: 9x2.2 rect rotated 28 deg about its centre
-            c.save();
-            c.translate(6.0 * s + 4.5 * s, -28.0 * s + 1.1 * s);
-            c.rotate(28f32.to_radians());
-            rrect(c, -4.5 * s, -1.1 * s, 9.0 * s, 2.2 * s, 1.1 * s, hexa("#ff9ad0", 0.5));
-            c.restore();
             // moths: orbit the lantern, scatter away in the dark
             let sp = lamp.moth_spread;
             let t = env.t;
@@ -545,6 +624,7 @@ fn load_png(c: &mut Cv, bytes: &[u8]) -> Option<ImageId> {
 
 impl Part for Promenade {
     fn resize(&mut self, _env: &Env) {
+        self.spr_key = (0.0, 0.0);
         self.fg.invalidate();
         self.posts.invalidate();
     }

@@ -192,22 +192,27 @@ impl Tree {
         let h = env.h;
         let trunk = hexa("#241a3e", 1.0);
         let rim = hexa("#ff8cc6", 0.35);
+        // all limbs of one colour go into ONE path (points rotated on the CPU): one draw call
+        let mut tp = Path::new();
+        let mut rp = Path::new();
         for (i, b) in self.br.iter().enumerate() {
             let w = (b.th * h).max(1.5);
             let hh = b.len * h + w * 0.4;
-            c.save();
-            c.translate(self.sx[i], self.sy[i]);
-            c.rotate(self.ang[i].to_radians());
-            let mut p = Path::new();
-            p.rounded_rect(-w / 2.0, -hh, w, hh, w / 2.0);
-            c.fill_path(&p, &Paint::color(trunk));
-            // sunrise rim on the right side
+            let (sn, cs) = self.ang[i].to_radians().sin_cos();
+            let (ox, oy) = (self.sx[i], self.sy[i]);
+            let tf = |x: f32, y: f32| (ox + x * cs - y * sn, oy + x * sn + y * cs);
+            // thin twigs: the round ends are sub-pixel, a plain rect looks the same
+            add_rrect(&mut tp, &tf, -w / 2.0, -hh, w, hh, if w < 3.0 { 0.0 } else { w / 2.0 });
+            // sunrise rim on the right side (under ~1 px wide it is invisible: skipped)
             let rw = w * 0.28;
-            let mut p = Path::new();
-            p.rounded_rect(-w / 2.0 + w * 0.62, -hh, rw, hh, rw / 2.0);
-            c.fill_path(&p, &Paint::color(rim));
-            c.restore();
+            if rw >= 0.9 {
+                add_rrect(&mut rp, &tf, -w / 2.0 + w * 0.62, -hh, rw, hh, rw / 2.0);
+            }
         }
+        let mut pt = Paint::color(trunk);
+        pt.set_anti_alias(false);
+        c.fill_path(&tp, &pt);
+        c.fill_path(&rp, &Paint::color(rim));
         let wind = env.wind;
         for (k, &j) in self.tips.iter().enumerate() {
             let sp = &self.sprites[k];
@@ -219,8 +224,50 @@ impl Tree {
             c.scale(sc, sc);
             let mut p = Path::new();
             p.rect(-sp.w / 2.0, -sp.h / 2.0, sp.w, sp.h);
-            c.fill_path(&p, &Paint::image(sp.img, -sp.w / 2.0, -sp.h / 2.0, sp.w, sp.h, 0.0, 1.0));
+            let mut pi = Paint::image(sp.img, -sp.w / 2.0, -sp.h / 2.0, sp.w, sp.h, 0.0, 1.0);
+            pi.set_anti_alias(false); // transparent margins: no edge to smooth
+            c.fill_path(&p, &pi);
             c.restore();
+        }
+    }
+}
+
+/// rounded rect (radius r, 0 = plain rect) with every point mapped through `tf`
+fn add_rrect(p: &mut Path, tf: &impl Fn(f32, f32) -> (f32, f32), x: f32, y: f32, w: f32, h: f32, r: f32) {
+    let mut m = |v: (f32, f32), first: bool| {
+        let q = tf(v.0, v.1);
+        if first {
+            p.move_to(q.0, q.1);
+        } else {
+            p.line_to(q.0, q.1);
+        }
+    };
+    if r <= 0.0 {
+        m((x, y), true);
+        m((x + w, y), false);
+        m((x + w, y + h), false);
+        m((x, y + h), false);
+        p.close();
+        return;
+    }
+    let mut lp = Path::new();
+    lp.rounded_rect(x, y, w, h, r);
+    for v in lp.verbs() {
+        match v {
+            femtovg::Verb::MoveTo(a, b) => {
+                let q = tf(a, b);
+                p.move_to(q.0, q.1)
+            }
+            femtovg::Verb::LineTo(a, b) => {
+                let q = tf(a, b);
+                p.line_to(q.0, q.1)
+            }
+            femtovg::Verb::BezierTo(a, b, c, d, e, f) => {
+                let (q1, q2, q3) = (tf(a, b), tf(c, d), tf(e, f));
+                p.bezier_to(q1.0, q1.1, q2.0, q2.1, q3.0, q3.1)
+            }
+            femtovg::Verb::Close => p.close(),
+            _ => {}
         }
     }
 }

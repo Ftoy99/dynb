@@ -1,5 +1,5 @@
 //! Port of common/Petals.qml: cherry petals (QtQuick.Particles) as an explicit particle Vec.
-//! Emitter from the tree area, a few from above, Wander + Gravity (wind) + Friction.
+//! Emitter from the tree area only (top-edge emitter removed, user 12-19), Wander + Gravity (wind) + Friction.
 //! Burst of 30 from the tree emitter when env.gust is set.
 
 use super::{
@@ -29,7 +29,6 @@ pub struct Petals {
     ps: Vec<Petal>,
     rng: Rng,
     acc_tree: f32,
-    acc_top: f32,
     path: Path,
 }
 
@@ -45,7 +44,7 @@ impl Petals {
         b(&mut p, pt(25.0, 8.0), pt(27.0, 20.0), pt(16.0, 30.0));
         b(&mut p, pt(5.0, 20.0), pt(7.0, 8.0), pt(16.0, 2.0));
         p.close();
-        Petals { ps: Vec::with_capacity(256), rng: Rng::new(77), acc_tree: 0.0, acc_top: 0.0, path: p }
+        Petals { ps: Vec::with_capacity(256), rng: Rng::new(77), acc_tree: 0.0, path: p }
     }
 
     fn emit_tree(&mut self, env: &Env) {
@@ -64,20 +63,6 @@ impl Petals {
         let col = (r.next() * 3.0) as u8 % 3;
         self.ps.push(Petal { x, y, vx: ang.cos() * mag, vy: ang.sin() * mag, wx: 0.0, rot, rv, size, age: 0.0, life, col });
     }
-
-    fn emit_top(&mut self, env: &Env) {
-        let s = env.s;
-        let r = &mut self.rng;
-        let x = r.next() * env.w;
-        let y = -20.0 + r.next() * 10.0;
-        let ang = (70.0 + (r.next() * 2.0 - 1.0) * 25.0f32).to_radians();
-        let mag = (35.0 * s + (r.next() * 2.0 - 1.0) * 15.0 * s).max(0.0);
-        let size = (9.0 + (r.next() * 2.0 - 1.0) * 4.0) * s;
-        let rot = (r.next() * 2.0 - 1.0) * 180.0;
-        let rv = 30.0 + (r.next() * 2.0 - 1.0) * 80.0;
-        let col = (r.next() * 3.0) as u8 % 3;
-        self.ps.push(Petal { x, y, vx: ang.cos() * mag, vy: ang.sin() * mag, wx: 0.0, rot, rv, size, age: 0.0, life: 30.0, col });
-    }
 }
 
 impl Part for Petals {
@@ -94,11 +79,6 @@ impl Part for Petals {
         while self.acc_tree >= 1.0 {
             self.acc_tree -= 1.0;
             self.emit_tree(env);
-        }
-        self.acc_top += dt * RATE * 0.4;
-        while self.acc_top >= 1.0 {
-            self.acc_top -= 1.0;
-            self.emit_top(env);
         }
         let grav = (8.0 + 20.0 * wind + 55.0 * gx) * s;
         let thr = 5.0 * s;

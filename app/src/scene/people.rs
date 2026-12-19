@@ -497,7 +497,7 @@ fn rr(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: Color) {
     } else {
         p.rect(x, y, w, h);
     }
-    c.fill_path(&p, &Paint::color(col));
+    c.fill_path(&p, &aap(col));
 }
 /// rectangle given in units of `k` (person height)
 #[allow(clippy::too_many_arguments)]
@@ -528,12 +528,12 @@ fn stroke_line(c: &mut Cv, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, col: Colo
     let mut p = Path::new();
     p.move_to(x0, y0);
     p.line_to(x1, y1);
-    c.stroke_path(&p, &Paint::color(col).with_line_width(w).with_line_cap(cap));
+    c.stroke_path(&p, &aap(col).with_line_width(w).with_line_cap(cap));
 }
 fn ring(c: &mut Cv, x: f32, y: f32, r: f32, bw: f32, col: Color) {
     let mut p = Path::new();
     p.circle(x, y, r - bw / 2.0);
-    c.stroke_path(&p, &Paint::color(col).with_line_width(bw));
+    c.stroke_path(&p, &aap(col).with_line_width(bw));
 }
 
 struct Pose {
@@ -556,7 +556,7 @@ fn skirt(c: &mut Cv, h: f32, y: f32, len: f32, top_w: f32, bot_w: f32, col: Colo
     p.line_to(bot_w / 2.0, len);
     p.line_to(-bot_w / 2.0, len);
     p.close();
-    c.fill_path(&p, &Paint::color(col));
+    c.fill_path(&p, &aap(col));
     if let Some(hc) = hem {
         let yy = len - 0.01 * h;
         stroke_line(c, -bot_w / 2.0, yy, bot_w / 2.0, yy, (0.018 * h).max(1.5), hc, LineCap::Butt);
@@ -815,7 +815,7 @@ fn draw_walker(c: &mut Cv, a: &Agent, h: f32, l: &Look, ink: Color, rim: Color) 
             let bw = (0.011 * h).max(1.0);
             let mut pp = Path::new();
             pp.rounded_rect(-0.035 * h + bw / 2.0, bw / 2.0, 0.07 * h - bw, 0.09 * h - bw, 0.03 * h - bw / 2.0);
-            c.stroke_path(&pp, &Paint::color(Color::hex("#6a4a80")).with_line_width(bw));
+            c.stroke_path(&pp, &aap(Color::hex("#6a4a80")).with_line_width(bw));
         }
         let o0 = l.outfit == 0;
         let (bx, by) = (if o0 { -0.08 * h } else { -0.07 * h }, if o0 { 0.03 * h } else { 0.06 * h });
@@ -926,7 +926,7 @@ fn draw_walker(c: &mut Cv, a: &Agent, h: f32, l: &Look, ink: Color, rim: Color) 
         let bw = (0.014 * h).max(1.5);
         let mut pp = Path::new();
         pp.arc(0.0, -0.115 * h, 0.085 * h - bw / 2.0, PI, 2.0 * PI, femtovg::Solidity::Hole);
-        c.stroke_path(&pp, &Paint::color(l.accent).with_line_width(bw).with_line_cap(LineCap::Butt));
+        c.stroke_path(&pp, &aap(l.accent).with_line_width(bw).with_line_cap(LineCap::Butt));
         rk(c, k, -0.05, -0.125, 0.05, 0.065, 0.02, l.accent);
     }
     rk(c, k, 0.05, -0.15, 0.02, 0.1, 0.01, alpha(rim, 0.65));
@@ -949,11 +949,11 @@ fn draw_walker(c: &mut Cv, a: &Agent, h: f32, l: &Look, ink: Color, rim: Color) 
         let (cx, cy) = (0.0, 0.195 * h);
         let mut gp = Path::new();
         gp.circle(cx, cy, 0.09 * h);
-        c.fill_path(&gp, &Paint::color(alpha(pc, 0.18)));
+        c.fill_path(&gp, &aap(alpha(pc, 0.18)));
         if a.flash > 0.01 {
             let mut fp = Path::new();
             fp.circle(cx, cy, h * (0.3 + 0.9 * a.flash) / 2.0);
-            c.fill_path(&fp, &Paint::color(alpha(Color::white(), 0.85 * a.flash)));
+            c.fill_path(&fp, &aap(alpha(Color::white(), 0.85 * a.flash)));
         }
     }
     c.restore();
@@ -1002,10 +1002,10 @@ fn draw_cyclist(c: &mut Cv, a: &Agent, h: f32) {
             sp.move_to(wx - co * r, wy - s * r);
             sp.line_to(wx + co * r, wy + s * r);
         }
-        c.stroke_path(&sp, &Paint::color(spoke).with_line_width((0.006 * h).max(1.0)).with_line_cap(LineCap::Butt));
+        c.stroke_path(&sp, &aap(spoke).with_line_width((0.006 * h).max(1.0)).with_line_cap(LineCap::Butt));
         let mut hub = Path::new();
         hub.circle(wx, wy, 0.02 * h);
-        c.fill_path(&hub, &Paint::color(Color::hex("#5560b0")));
+        c.fill_path(&hub, &aap(Color::hex("#5560b0")));
     }
     // frame
     let mut f = Path::new();
@@ -1023,7 +1023,7 @@ fn draw_cyclist(c: &mut Cv, a: &Agent, h: f32) {
     f.line_to(0.31 * h, -0.61 * h); // bar
     c.stroke_path(
         &f,
-        &Paint::color(l.accent).with_line_width((0.03 * h).max(2.0)).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round),
+        &aap(l.accent).with_line_width((0.03 * h).max(2.0)).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round),
     );
     rk(c, k, -0.19, -0.545, 0.15, 0.035, 0.0175, ink); // saddle
     // crank + pedals
@@ -1051,4 +1051,10 @@ fn draw_cyclist(c: &mut Cv, a: &Agent, h: f32) {
     rk(c, k, 0.3, -0.59, 0.14, 0.11, 0.07, alpha(Color::hex("#bff4ff"), 0.3));
     let blink = if ((a.phase * 0.6).floor() as i64) % 2 != 0 { 1.0 } else { 0.25 };
     rk(c, k, -0.47, -0.42, 0.035, 0.03, 0.01, alpha(Color::hex("#ff3b5c"), blink));
+}
+
+fn aap(col: Color) -> Paint {
+    let mut p = Paint::color(col);
+    p.set_anti_alias(false);
+    p
 }
