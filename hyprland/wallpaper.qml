@@ -13,7 +13,7 @@ QtObject {
     readonly property var args: Qt.application.arguments
     function arg(i, d) { var k = args.indexOf("--"); return (k >= 0 && args.length > k + i + 1) ? args[k + i + 1] : d; }
     readonly property string preset: arg(0, "morning_city")
-    readonly property int fps: parseInt(arg(1, "30"))
+    readonly property int fps: Math.max(30, parseInt(arg(1, "30")) || 30)
     readonly property real speed: parseFloat(arg(2, "1"))
     readonly property int screenIndex: parseInt(arg(3, "0"))
     readonly property var off: arg(4, "") ? arg(4, "").split(",") : []   // profiling: components to switch off

@@ -37,11 +37,11 @@ Kirigami.FormLayout {
         }
         QQC2.Label { text: page.cfg_Speed.toFixed(1) + "x" }
     }
-    QQC2.SpinBox {
+    QQC2.ComboBox {
         Kirigami.FormData.label: "FPS cap:"
-        from: 10; to: 144; stepSize: 5
-        value: page.cfg_Fps
-        onValueModified: page.cfg_Fps = value
+        model: [30, 60, 120]
+        currentIndex: Math.max(0, model.indexOf(page.cfg_Fps))
+        onActivated: page.cfg_Fps = model[currentIndex]
     }
     QQC2.CheckBox {
         Kirigami.FormData.label: "Scene:"

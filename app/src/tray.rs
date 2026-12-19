@@ -16,7 +16,7 @@ use ksni::{
     Icon, MenuItem, ToolTip,
 };
 
-pub const FPS_CHOICES: [u32; 6] = [60, 30, 20, 12, 10, 5];
+pub const FPS_CHOICES: [u32; 3] = [120, 60, 30];
 /// Built-in preset, always installed.
 pub const DEFAULT_PRESET: &str = "morning_city";
 /// Engine update check interval (git fetch only).

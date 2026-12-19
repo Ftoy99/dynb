@@ -125,7 +125,7 @@ fn parse_args() -> Config {
             _ => eprintln!("dynb: unknown arg {a}"),
         }
     }
-    c.fps = c.fps.clamp(1.0, 240.0);
+    c.fps = c.fps.clamp(30.0, 240.0);
     c
 }
 

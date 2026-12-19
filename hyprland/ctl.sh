@@ -165,7 +165,7 @@ case "$1" in
   stop) stop ;;
   restart) stop; sleep 0.5; start ;;
   engine) setkey ENGINE "$2"; [ "$(state)" != off ] && { stop; sleep 0.5; start; } ;;
-  fps) setkey FPS "$2"; [ "$(state)" != off ] && { stop; sleep 0.5; start; } ;;
+  fps) f=${2:-30}; [ "$f" -ge 30 ] 2>/dev/null || f=30; setkey FPS "$f"; [ "$(state)" != off ] && { stop; sleep 0.5; start; } ;;
   preset) setkey PRESET "$2"; [ "$(state)" != off ] && { stop; sleep 0.5; start; } ;;
   check) check ;;
   update) update ;;
@@ -176,14 +176,14 @@ case "$1" in
     case $s in running) first="󰏤  Pause" ;; paused) first="󰐊  Resume" ;; off) first="󰐊  Start" ;; esac
     presets=$(ls "$here/../package/contents/ui/presets")
     stats
-    opts="$first\n󰑓  Restart\n󰓛  Stop\n󰔛  FPS 60\n󰔛  FPS 30 (smooth)\n󰔛  FPS 20 (lighter)\n󰔛  FPS 12\n󰔛  FPS 10\n󰔛  FPS 5 (lightest)\n󰘳  Engine: $ENGINE -> $([ "$ENGINE" = rust ] && echo qml || echo rust)\n󰓅  Benchmark: $S_LONG"
+    opts="$first\n󰑓  Restart\n󰓛  Stop\n󰔛  FPS 120\n󰔛  FPS 60\n󰔛  FPS 30 (lightest)\n󰘳  Engine: $ENGINE -> $([ "$ENGINE" = rust ] && echo qml || echo rust)\n󰓅  Benchmark: $S_LONG"
     for p in $presets; do opts="$opts\n󰸉  Preset: $p"; done
     opts="$opts\n󰚰  Update from GitHub"
     pick=$(printf "$opts" | rofi -dmenu -i -p "dynb ($s, $ENGINE, $PRESET, ${FPS} fps)")
     case "$pick" in
       *Pause) "$0" pause ;; *Resume) "$0" resume ;; *Start) "$0" start ;;
       *Restart) "$0" restart ;; *Stop) "$0" stop ;;
-      *"FPS 60"*) "$0" fps 60 ;; *"FPS 30"*) "$0" fps 30 ;; *"FPS 20"*) "$0" fps 20 ;; *"FPS 12"*) "$0" fps 12 ;; *"FPS 10"*) "$0" fps 10 ;; *"FPS 5"*) "$0" fps 5 ;;
+      *"FPS 120"*) "$0" fps 120 ;; *"FPS 60"*) "$0" fps 60 ;; *"FPS 30"*) "$0" fps 30 ;;
       *"Engine: "*) "$0" engine "$([ "$ENGINE" = rust ] && echo qml || echo rust)" ;;
       *"Preset: "*) "$0" preset "${pick##*Preset: }" ;;
       *Update*) "$0" update ;;
