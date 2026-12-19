@@ -35,4 +35,5 @@ Item {
             NumberAnimation { to: 1.0; duration: 11000; easing.type: Easing.InOutSine }
         }
     }
+    function tick(dt) { }   // TODO: drive motion from the scene tick
 }

@@ -8,6 +8,7 @@ import QtQuick.Shapes
 Item {
     id: root
     property real wind: 0.3
+    property bool enableFront: false   // gust sweep band (off: calm default)
     property int pool: 8
     property real yMin: 0.40
     property real yMax: 0.97
@@ -91,7 +92,7 @@ Item {
         gust += (Math.max(0, Math.min(1, (w - 0.4) / 0.8)) - gust) * Math.min(1, dt * 3);
         // gust start: wind climbing fast above its slow average
         cool -= dt;
-        if (frontX < 0 && cool <= 0 && rise > 0.12 && w > 0.5) {
+        if (enableFront && frontX < 0 && cool <= 0 && rise > 0.12 && w > 0.5) {
             frontX = 0; frontA = 1; cool = 8;
             for (var j = 0; j < pool; j++) if (!st[j].on && rnd() < 0.35) spawn(j, w, -0.1 + rnd() * 0.5);
         }
@@ -101,7 +102,7 @@ Item {
             if (frontX > 1) { frontX = -1; frontA = 0; }
         }
         // ambient streaks: few in calm, many in a gust
-        spawnAcc += dt * (0.2 + 0.5 * w + 2.2 * gust);
+        spawnAcc += dt * (0.12 + 0.3 * w + 2.2 * gust);
         for (var i = 0; i < pool; i++) {
             var a = st[i], it = rep.itemAt(i);
             if (!it) continue;

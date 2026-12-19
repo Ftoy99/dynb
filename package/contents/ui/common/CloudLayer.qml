@@ -81,4 +81,5 @@ Item {
                 root.dab(c, sx + o2 * W, sy, sw, 3 * s, -0.05 - r() * 0.08, sc, 0.35 * root.alphaMul, r);
         }
     }
+    function tick(dt) { }   // TODO: drive motion from the scene tick
 }

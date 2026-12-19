@@ -57,11 +57,12 @@ Item {
             c.fillStyle = hz; c.fillRect(0.7 * W, by - 0.4 * H, 0.3 * W, 0.4 * H);
         }
     }
-    ParticleSystem { id: ps; running: root.visible }
+    property bool plume: true
+    ParticleSystem { id: ps; running: root.visible && root.plume }
     ImageParticle {
         system: ps
         source: "../../images/puff_soft.svg"
-        color: "#ffe9f6"; alpha: 0.14; colorVariation: 0.04
+        color: "#cfc8e6"; alpha: 0.08; colorVariation: 0.02
         entryEffect: ImageParticle.Fade
     }
     Gravity { system: ps; angle: 0; magnitude: (0.8 + 3 * root.wind) * root.s }
@@ -71,7 +72,7 @@ Item {
         Emitter {
             readonly property var t: root.towers[index]
             system: ps
-            enabled: root.visible
+            enabled: root.visible && root.plume
             x: t.x * root.width - width / 2; y: (root.baseY - t.h) * root.height - 4 * root.s
             width: t.bw * root.height * 1.1; height: 4 * root.s
             emitRate: 2.2 * root.speedMul; lifeSpan: 18000; lifeSpanVariation: 3000
@@ -96,4 +97,5 @@ Item {
             }
         }
     }
+    function tick(dt) { }   // TODO: drive motion from the scene tick
 }

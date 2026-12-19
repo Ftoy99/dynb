@@ -29,7 +29,6 @@ Item {
                          Sim.createFlicker({ seed: seed + 6, rate: 0.08, depth: 0.6, outRate: 0.008 })]
     property var vendFlick: Sim.createFlicker({ seed: seed + 7, rate: 0.08, depth: 0.4 })
     property real flagT: 0
-    property real paperPh: 0
 
     function laneY(lane) { return (0.918 + 0.06 * lane) * height; }
     function laneH(lane) { return 0.13 * height * (0.92 + 0.25 * lane); }
@@ -92,15 +91,6 @@ Item {
 
     // ---------------- cherry tree (wind)
     Tree { id: tree; anchors.fill: parent; baseX: 0.05; baseY: root.walkY; wind: root.wind }
-
-    // ---------------- paper fluttering on top of the bin
-    Rectangle {
-        id: paper
-        x: root.binX * root.width + 0.004 * root.height; y: (root.walkY - 0.08) * root.height
-        width: 0.016 * root.height; height: 0.022 * root.height; radius: 2 * root.s
-        color: "#f0e6ff"; opacity: 0.85
-        transformOrigin: Item.Bottom
-    }
 
     // ---------------- flag on the railing (shows the wind)
     Rectangle {   // pole
@@ -229,7 +219,6 @@ Item {
         if (Sim.stepWind(windSim, dt)) gust();
         wind = windSim.value;
         tree.tick(dt);
-        paperPh += dt * (1.5 + 3 * wind); paper.rotation = -15 + 20 * wind + 10 * Math.sin(paperPh);
         var ev = Sim.stepCrowd(crowd, dt);
         var TP = tree.perches, TS = [];
         for (var tp = 0; tp < TP.length; tp++) TS.push({ x: TP[tp].x, hy: walkY + 0.006 - TP[tp].y });

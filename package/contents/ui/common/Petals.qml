@@ -38,4 +38,5 @@ Item {
     // wind pushes sideways; friction caps the speed so petals drift, not fly
     Gravity { system: sys; angle: 0; magnitude: (8 + 20 * root.wind + 55 * root.gx) * root.s * root.speedMul }
     Friction { system: sys; factor: 0.3; threshold: 5 * root.s }
+    function tick(dt) { }   // TODO: drive motion from the scene tick
 }

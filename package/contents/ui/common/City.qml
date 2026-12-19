@@ -26,7 +26,6 @@ Item {
     property real windowRate: 1.2           // toggles per second, whole city
     property real hue: 0                    // neon sign colour cycle
     property real pulse: 0                  // drone pad chase lights
-    NumberAnimation on hue { from: 0; to: 1; duration: 16000; loops: Animation.Infinite; running: root.visible }
     NumberAnimation on pulse { from: 0; to: 1; duration: 1800; loops: Animation.Infinite; running: root.visible }
 
     // window grid of one zone (fractions of the scene); used for painting and light spots
@@ -56,7 +55,7 @@ Item {
                 o.w = 0.034 + r() * 0.02;
                 o.top = lowX ? 0.725 + r() * 0.04 : 0.66 + r() * 0.08;
             }
-            if (x + o.w > 0.275 && x < 0.325 && o.top < 0.66) o.top = 0.66 + r() * 0.05;   // keep the radio tower base visible
+            if (x + o.w > 0.305 && x < 0.365 && o.top < 0.68) o.top = 0.68 + r() * 0.04;   // keep the radio tower base visible
             if (t === "office") o.zones.push({ x: x, w: o.w, y0: o.top + 0.02 });
             else if (t === "glass") o.zones.push({ x: x, w: o.w, y0: o.top + 0.035, cw: 6, ch: 18, ww: 2.5, wh: 9, p: 0.12 });
             else o.zones.push({ x: x, w: o.w, y0: o.top + 0.028, cw: 14, ch: 21, ww: 6, wh: 9, p: 0.2 });
@@ -152,8 +151,19 @@ Item {
             if ((q.kind === "office" || q.kind === "apartment") && q.roof > 0.55)
                 vs.push({ x: q.x + q.w * (0.3 + 0.4 * r()), y: q.top - 0.004 });
         }
+        // neon signs / ads on a few building faces (above the viaduct, never behind the vending machine)
+        for (i = 0; i < b.length && signs.length < 7; i++) {
+            q = b[i];
+            if (["office", "glass", "apartment", "deco"].indexOf(q.kind) < 0 || q.w < 0.03 || q.x > 0.74) continue;
+            if (r() > 0.55) continue;
+            var lo = root.viaY - 0.05, hi = q.top + 0.03;
+            if (lo - hi < 0.06) continue;
+            if (r() < 0.5) signs.push({ x: q.x + (r() < 0.5 ? 0.004 : q.w - 0.013), y: hi + r() * (lo - hi - 0.07), w: 0.009, h: 0.07, v: true, off: r(), on: 1 });
+            else { var bw = q.w * (0.5 + 0.3 * r()); signs.push({ x: q.x + (q.w - bw) / 2, y: hi + r() * (lo - hi - 0.03), w: bw, h: 0.022, v: false, off: r(), on: 1 }); }
+        }
         // spread the caps evenly across the whole skyline (not left-first)
         while (sp.length > 320) sp.splice(Math.floor(r() * sp.length), 1);
+        vs = vs.filter(function (v) { return v.x < 0.7; });   // no roof steam behind the vending machine (user)
         while (vs.length > 4) vs.splice(Math.floor(r() * vs.length), 1);
         bridges = bridges;
         root.bridges = bridges; root.signs = signs; root.pads = pads; root.crane = crane;
@@ -213,7 +223,7 @@ Item {
                 x += w;
             }
             // lattice radio tower
-            var tx = 0.3 * W, tb = root.baseY * H, tt = 0.47 * H, tw = 0.022 * W;
+            var tx = 0.335 * W, tb = root.baseY * H, tt = 0.36 * H, tw = 0.024 * W;
             c.strokeStyle = "#8f8ee0"; c.lineWidth = 1.6 * root.s;
             c.beginPath();
             c.moveTo(tx - tw, tb); c.lineTo(tx - 1.5 * root.s, tt);
@@ -236,7 +246,7 @@ Item {
         }
     }
     Rectangle {          // tower beacon
-        x: 0.3 * root.width - width / 2; y: 0.42 * root.height - height / 2
+        x: 0.335 * root.width - width / 2; y: 0.31 * root.height - height / 2
         width: 6 * root.s; height: width; radius: width / 2; color: "#ff4d7a"
         SequentialAnimation on opacity {
             loops: Animation.Infinite
@@ -560,12 +570,15 @@ Item {
         }
     }
 
-    // ---------------- neon / holographic signs (colour cycles)
+    // ---------------- neon signs / ads (colour drifts cyan -> violet -> pink)
     Repeater {
+        id: signRep
         model: root.signs.length
         Item {
             readonly property var d: root.signs[index]
-            readonly property color col: Qt.hsla((root.hue + (d ? d.off : 0)) % 1, 0.85, 0.66, 1)
+            readonly property color col: Qt.hsla(0.5 + 0.42 * (0.5 + 0.5 * Math.sin(2 * Math.PI * (root.hue + (d ? d.off : 0)))), 0.9, 0.66, 1)
+            property real lit: 1
+            opacity: lit
             x: d ? d.x * root.width : 0; y: d ? d.y * root.height : 0
             width: d ? d.w * root.width : 0; height: d ? d.h * root.height : 0
             Rectangle {
@@ -576,6 +589,18 @@ Item {
             Rectangle {
                 x: 2 * root.s; y: 2 * root.s; width: parent.width - 4 * root.s; height: parent.height * 0.4
                 radius: 1.5 * root.s; color: "white"; opacity: 0.35
+            }
+            Repeater {      // fake lettering: dark glyph blocks along the sign
+                model: d ? (d.v ? 4 : Math.max(3, Math.round(d.w * root.width / (9 * root.s)))) : 0
+                Rectangle {
+                    readonly property bool vert: d && d.v
+                    readonly property real cell: vert ? parent.height / 4 : parent.width / Math.max(3, Math.round(d.w * root.width / (9 * root.s)))
+                    x: vert ? parent.width * 0.22 : index * cell + cell * 0.2
+                    y: vert ? index * cell + cell * 0.18 : parent.height * 0.25
+                    width: vert ? parent.width * 0.56 : cell * (0.45 + 0.3 * ((index * 7 + 3) % 5) / 4)
+                    height: vert ? cell * 0.64 : parent.height * 0.5
+                    radius: 1 * root.s; color: "#1d1f5c"; opacity: 0.55
+                }
             }
         }
     }
@@ -651,7 +676,7 @@ Item {
     ImageParticle {
         system: steamSys
         source: "../../images/puff.svg"
-        color: "#ffd6ee"; alpha: 0.03; colorVariation: 0.08; opacity: 0.7
+        color: "#c9c3e3"; alpha: 0.03; colorVariation: 0.03; opacity: 0.45
         entryEffect: ImageParticle.Fade
     }
     Wander { system: steamSys; xVariance: 25 * root.s; pace: 10 * root.s }
@@ -701,6 +726,14 @@ Item {
         Sim.stepTrain(train, dt);
         trainItem.visible = train.active;
         if (train.active) trainItem.x = train.x * width;
+        hue = (hue + dt / 24) % 1;
+        // neon: rare stutter (a sign blinks off for a moment)
+        for (var si = 0; si < signs.length; si++) {
+            var sg = signRep.itemAt(si);
+            if (!sg) continue;
+            if (sg.lit < 1) sg.lit = Math.min(1, sg.lit + dt * (rng() < 0.3 ? 0 : 6));
+            else if (rng() < 0.02 * dt) sg.lit = 0.15;
+        }
         if (spots.length > 0 && rng() < windowRate * dt) {
             var it = winRep.itemAt(Math.floor(rng() * spots.length));
             if (it) it.on = !it.on;

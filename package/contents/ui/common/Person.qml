@@ -52,7 +52,7 @@ Item {
     readonly property real skirtLen: (outfit === 1 ? 0.31 : (outfit === 2 ? 0.44 : 0.38)) - 0.02 * (hh(25) % 3)
     readonly property color coat: topCol
     readonly property color skin: pick(["#d4a3b8", "#b9849f", "#9c7396", "#c49aa8"], 8)
-    readonly property color hair: pick(["#141838", "#2a1f45", "#3a2236", "#1d3a50", "#2c2238"], 9)
+    readonly property color hair: pick(["#141838", "#2a1f45", "#3a2236", "#1d3a50", "#2c2238", "#e8c97a", "#f2dc9a", "#d9b26a"], 9)   // last three: blonde
     // 0 short, 1 long, 2 bun, 3 ponytail
     readonly property int hairStyle: [[0, 0, 0, 3], [0, 1, 1, 2], [1, 2, 1, 2], [0, 3, 0, 2], [1, 0, 3, 0], [3, 1, 3, 2]][outfit][hh(21) % 4]
     readonly property color shoe: outfit === 3 ? accent : ink

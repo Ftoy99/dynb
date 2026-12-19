@@ -2,3 +2,5 @@
 *.png
 !package/contents/images/*.png
 /tmp/
+app/target/
+*.bak_tray

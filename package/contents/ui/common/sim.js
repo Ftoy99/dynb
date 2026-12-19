@@ -648,12 +648,13 @@ function stepWind(w, dt) {
     var ev = false;
     w.t += dt; w.next -= dt;
     if (w.next <= 0) {
-        w.target = 0.6 + w.rng() * 0.8; w.gustT = 1.5 + w.rng() * 3;
+        // gentle puffs only (user: no violent wind)
+        w.target = 0.06 + w.rng() * 0.08; w.gustT = 2 + w.rng() * 3;
         w.next = 10 + w.rng() * 20; w.gusts++; ev = true;
     }
     if (w.gustT > 0) { w.gustT -= dt; w.gust += (w.target - w.gust) * Math.min(1, dt * 2.5); }
     else w.gust += -w.gust * Math.min(1, dt * 0.8);
-    w.value = 0.25 + 0.15 * Math.sin(w.t * 0.21) + 0.08 * Math.sin(w.t * 0.77 + 1) + w.gust;
+    w.value = 0.22 + 0.06 * Math.sin(w.t * 0.21) + 0.03 * Math.sin(w.t * 0.77 + 1) + w.gust;
     return ev;
 }
 

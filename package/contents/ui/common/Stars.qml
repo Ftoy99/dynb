@@ -42,4 +42,5 @@ Item {
             }
         }
     }
+    function tick(dt) { }   // TODO: drive motion from the scene tick
 }

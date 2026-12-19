@@ -8,8 +8,8 @@ Item {
     id: root
     property int seed: 9
     property int n: 26
-    property real groundX: 0.3
-    property real groundY: 0.42
+    property real groundX: 0.335
+    property real groundY: 0.31
     readonly property real s: height / 1440
     property var sim: Sim.createSatMesh({ seed: seed, n: n, aspect: width > 0 && height > 0 ? width / height : 16 / 9,
                                           ground: { x: groundX, y: groundY } })

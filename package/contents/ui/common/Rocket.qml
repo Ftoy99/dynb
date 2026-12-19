@@ -34,13 +34,13 @@ Item {
     ImageParticle {   // low, warm-pink exhaust
         system: ps; groups: ["smoke"]
         source: "../../images/puff_soft.svg"
-        color: "#ff9fd2"; alpha: 0.26; colorVariation: 0.05
+        color: "#ff9fd2"; alpha: 0.16; colorVariation: 0.05
         entryEffect: ImageParticle.Fade
     }
     ImageParticle {   // high exhaust catches the sun: brighter, warmer
         system: ps; groups: ["hi"]
         source: "../../images/puff_soft.svg"
-        color: "#ffd6ec"; alpha: 0.26; colorVariation: 0.04
+        color: "#ffd6ec"; alpha: 0.18; colorVariation: 0.04
         entryEffect: ImageParticle.Fade
     }
     ImageParticle {
@@ -55,8 +55,8 @@ Item {
         system: ps; group: "smoke"
         enabled: root.ft >= root.igniteT && root.ft < root.igniteT + root.flightT * 0.93
         width: 4 * root.s; height: 4 * root.s
-        emitRate: 28; lifeSpan: 36000; lifeSpanVariation: 6000
-        size: 26 * root.s; endSize: 80 * root.s; sizeVariation: 6 * root.s
+        emitRate: 14; lifeSpan: 16000; lifeSpanVariation: 4000
+        size: 18 * root.s; endSize: 40 * root.s; sizeVariation: 6 * root.s
         velocity: AngleDirection { angle: 90; angleVariation: 30; magnitude: 5 * root.s; magnitudeVariation: 3 * root.s }
     }
     Emitter {   // billow at the pad: the cloud that rises over the skyline
@@ -65,8 +65,8 @@ Item {
         enabled: root.ft >= 1.5 && root.ft < root.igniteT + 14
         x: root.padX * root.width - width / 2; y: root.padY * root.height - 10 * root.s
         width: 50 * root.s; height: 8 * root.s
-        emitRate: 14; lifeSpan: 28000; lifeSpanVariation: 6000
-        size: 40 * root.s; endSize: 140 * root.s; sizeVariation: 10 * root.s
+        emitRate: 5; lifeSpan: 12000; lifeSpanVariation: 3000
+        size: 30 * root.s; endSize: 80 * root.s; sizeVariation: 10 * root.s
         velocity: AngleDirection { angle: 270; angleVariation: 180; magnitude: 14 * root.s; magnitudeVariation: 6 * root.s }
     }
     Emitter {
@@ -90,8 +90,8 @@ Item {
         id: sepSmoke
         system: ps; group: "hi"; enabled: false
         width: 8 * root.s; height: 8 * root.s
-        lifeSpan: 14000; lifeSpanVariation: 3000
-        size: 20 * root.s; endSize: 90 * root.s
+        lifeSpan: 7000; lifeSpanVariation: 2000
+        size: 14 * root.s; endSize: 45 * root.s
         velocity: AngleDirection { angle: 0; angleVariation: 180; magnitude: 8 * root.s; magnitudeVariation: 4 * root.s }
     }
     Image {   // pad glow on the horizon
@@ -212,9 +212,9 @@ Item {
         // trail: thick and billowing low, thin higher up, brighter once in the sun
         var alt = Math.max(0, Math.min(1, (padY - p.y) / 0.8));
         smoke.group = p.y < 0.5 ? "hi" : "smoke";
-        smoke.emitRate = ft < igniteT ? 14 : 46 - 22 * alt;
-        smoke.size = (26 - 10 * alt) * s;
-        smoke.endSize = (90 - 35 * alt) * s;
+        smoke.emitRate = ft < igniteT ? 5 : 18 - 9 * alt;
+        smoke.size = (16 - 6 * alt) * s;
+        smoke.endSize = (45 - 20 * alt) * s;
         smoke.velocity.angle = 90 + ang;
     }
 }
