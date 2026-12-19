@@ -153,6 +153,8 @@ pub struct Config {
     pub preset: String,
     pub fps: f32,
     pub speed: f32,
+    /// hold the scene at this time of day (checks, screenshots)
+    pub hour: Option<f32>,
     pub off: Vec<String>,
     /// show in a normal window instead of on the desktop (no tray, no state files)
     pub window: bool,
@@ -163,7 +165,7 @@ pub struct Config {
 }
 
 fn parse_args() -> Config {
-    let mut c = Config { preset: "morning_city".into(), fps: 30.0, speed: 1.0, off: vec![], window: false, shot: None, bench: None };
+    let mut c = Config { preset: backgrounds::DEFAULT.into(), fps: 30.0, speed: 1.0, hour: None, off: vec![], window: false, shot: None, bench: None };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut it = args.into_iter();
     let wh = |s: Option<String>| -> Option<(u32, u32)> {
@@ -180,6 +182,7 @@ fn parse_args() -> Config {
             "--preset" => c.preset = it.next().unwrap_or(c.preset),
             "--fps" => c.fps = it.next().and_then(|v| v.parse().ok()).unwrap_or(c.fps),
             "--speed" => c.speed = it.next().and_then(|v| v.parse().ok()).unwrap_or(c.speed),
+            "--hour" => c.hour = it.next().and_then(|v| v.parse::<f32>().ok()).filter(|h| (0.0..24.0).contains(h)),
             "--window" => c.window = true,
             "--off" => {
                 c.off = it.next().unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect()

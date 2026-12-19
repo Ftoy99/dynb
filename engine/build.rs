@@ -62,7 +62,7 @@ fn main() {
     if bgs.is_empty() {
         out += "compile_error!(\"no background found: need backgrounds/<id>/manifest.json + src/mod.rs\");\n";
     } else {
-        let def = bgs.iter().find(|b| b.default).or_else(|| bgs.iter().find(|b| b.id == "morning_city")).unwrap_or(&bgs[0]);
+        let def = bgs.iter().find(|b| b.default).or_else(|| bgs.iter().find(|b| b.id == "koi_pond")).unwrap_or(&bgs[0]);
         for b in &bgs {
             writeln!(out, "#[path = {:?}]\n#[allow(dead_code)]\npub mod {};", b.mod_rs.display().to_string(), b.module).unwrap();
         }

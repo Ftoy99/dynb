@@ -18,7 +18,7 @@ use serde::Deserialize;
 
 const RAW: &str = "https://raw.githubusercontent.com/Ftoy99/dynb/";
 const LATEST: &str = "https://api.github.com/repos/Ftoy99/dynb/releases/latest";
-const DEFAULT_PRESET: &str = "morning_city";
+const DEFAULT_PRESET: &str = "koi_pond";
 
 // wallpaper theme: dark navy, pink + cyan accents
 const BG: Color32 = Color32::from_rgb(0x0e, 0x12, 0x2b);

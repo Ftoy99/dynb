@@ -24,7 +24,7 @@ case "$DYNB_SANDBOX:$1" in
   *:bench) case "$2" in *[!0-9]*) ;; *) echo "live bench is off in a sandbox" >&2; exit 1 ;; esac ;;
   *) echo "'$1' is off in a sandbox" >&2; exit 1 ;;
 esac
-DEFAULT_BG=morning_city
+DEFAULT_BG=koi_pond
 mkdir -p "$(dirname "$conf")"
 [ -f "$conf" ] || printf 'PRESET=%s\nFPS=30\nSPEED=1\nPRESETS=%s\nUPDATE=engine\n' $DEFAULT_BG $DEFAULT_BG > "$conf"
 . "$conf"
@@ -79,6 +79,8 @@ build() {
   [ -n "$DYNB_BIN" ] && { [ -x "$bin" ] || die "DYNB_BIN: no program at $bin"; return 0; }
   # binary-only install (release tarball): nothing to build
   [ -d "$engine/src" ] && [ -f "$engine/Cargo.toml" ] || { [ -x "$bin" ]; return; }
+  # the default background may be new to an older sparse checkout (offline: next start tries again)
+  if is_sparse && tracked "$DEFAULT_BG" && ! present "$DEFAULT_BG"; then apply_sparse; fi
   [ "$1" = --if-stale ] && ! stale && return 0
   echo "building (log: $rt/build.log)..."
   if (cd "$engine" && CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then

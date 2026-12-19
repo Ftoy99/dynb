@@ -6,7 +6,7 @@ ALLOWED = [re.compile(p) for p in (
     r"[A-Z]+(\.md)?", r"\.gitignore", r"\.mcp\.json", r"\.claude/settings\.json", r"\.github/workflows/\w+\.yml",
     r"docs/media/\w+\.(png|gif)",
     r"backgrounds/(README\.md|index\.json)",
-    r"backgrounds/\w+/(manifest\.json|preview\.png)", r"backgrounds/\w+/src/\w+\.(rs|frag|vert|glsl)",
+    r"backgrounds/\w+/(manifest\.json|preview\.png)", r"backgrounds/\w+/src/(\w+/)?\w+\.(rs|frag|vert|glsl)",
     r"backgrounds/\w+/assets/\w+\.png",
     r"engine/(build\.rs|Cargo\.(toml|lock))", r"engine/src/(\w+/)*\w+\.rs", r"engine/store/(Cargo\.toml|src/\w+\.rs)",
     r"engine/hyprland/\w+\.sh", r"engine/tools/\w+\.py",

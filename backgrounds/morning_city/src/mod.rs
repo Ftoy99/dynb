@@ -1,4 +1,4 @@
-//! Background "morning_city" (default). Each visual part lives in its own
+//! Background "morning_city". Each visual part lives in its own
 //! module and implements `Part`. Draw order = order in `world()`.
 
 mod sky;

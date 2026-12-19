@@ -9,7 +9,7 @@ DynB = **Dyn**amic **B**ackgrounds: animated live wallpapers for Hyprland and Wa
 [![Platform: Hyprland / Wayland](https://img.shields.io/badge/platform-Hyprland%20%7C%20Wayland-7b5cff)](#requirements)
 [![CI](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml)
 
-![Morning City, the default background, animated](docs/media/morning_city.gif)
+![Koi Pond, the default background, animated](docs/media/koi_pond.gif)
 
 [Download](https://github.com/Ftoy99/dynb/releases/latest) ·
 [Install](#install) ·
@@ -21,7 +21,8 @@ DynB = **Dyn**amic **B**ackgrounds: animated live wallpapers for Hyprland and Wa
 
 ## Features
 
-- **Live city simulation.** Morning City, the default background: a violet, blue and pink sunrise over an alien city, with commuters, a train, skyways, drones, bird flocks, steam, lamps and petals, all moving on their own.
+- **Living koi pond.** Koi Pond, the default background: koi that school, rise to feed and leap, drifting lily pads, a reef, day and night with the stars mirrored in the water, and four seasons.
+- **Live city simulation.** Morning City: a violet, blue and pink sunrise over an alien city, with commuters, a train, skyways, drones, bird flocks, steam, lamps and petals, all moving on their own.
 - **Satellite mesh.** A network of satellites crosses the sky and links up overhead.
 - **Rocket launches.** Every so often a rocket lifts off from the edge of the city.
 - **Low CPU.** One Wayland layer-shell process for all monitors, an FPS cap (30 to 120), and a pause that keeps the tray alive.
@@ -51,7 +52,7 @@ All backgrounds are built in; `dynb-ctl` controls it (`dynb-ctl use space`, `dyn
 tag=$(curl -fsSL https://api.github.com/repos/Ftoy99/dynb/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
 git clone --filter=blob:none --no-checkout https://github.com/Ftoy99/dynb.git ~/dynb
 cd ~/dynb
-git sparse-checkout set engine backgrounds/morning_city
+git sparse-checkout set engine backgrounds/koi_pond
 git checkout "$tag"
 
 # 2. Build (as your user, no sudo)
@@ -120,7 +121,7 @@ Right-click the tray icon:
 | Restart / Quit | Restart or stop the wallpaper |
 | Auto-check for updates | Checks for a new release at most every 6 h |
 
-The store (`dynb-store`) is its own small process, so it adds nothing to the wallpaper's memory. It lists the catalogue with previews and lets you Install, Use or Remove a background. Morning City is the default and cannot be removed. It also shows live usage and the last benchmark.
+The store (`dynb-store`) is its own small process, so it adds nothing to the wallpaper's memory. It lists the catalogue with previews and lets you Install, Use or Remove a background. Koi Pond is the default and cannot be removed. It also shows live usage and the last benchmark.
 
 Everything is scriptable through `engine/hyprland/ctl.sh`:
 
@@ -152,7 +153,8 @@ Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh mi
 
 | | Background | What you see | Cost |
 |---|---|---|---|
-| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** (default) | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~0.4 ms/frame |
+| <img src="docs/media/koi_pond.gif" width="320"> | **Koi Pond** (default) | A pond from above: a koi school, lily pads, frogs and a colourful reef. Day turns to a starry night mirrored in the water, with paper lanterns, shooting stars and a Milky Way that slowly turns; seasons pass and winter freezes it over. GPU shaders. | ~0.1 ms/frame |
+| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~0.4 ms/frame |
 | <img src="docs/media/space.gif" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.3 ms/frame |
 | <img src="docs/media/opal.gif" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds slowly flowing into each other under drifting, twinkling specks. GPU shader. | ~0.01 ms/frame, the lightest |
 

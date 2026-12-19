@@ -58,7 +58,7 @@ tag=$(git ls-remote --tags --refs --sort=-v:refname https://github.com/Ftoy99/dy
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/Ftoy99/dynb.git ~/dynb
 cd ~/dynb
-git sparse-checkout set engine backgrounds/morning_city
+git sparse-checkout set engine backgrounds/koi_pond
 git checkout "$tag"
 ```
 
@@ -67,7 +67,7 @@ Checks:
 ```sh
 git -C ~/dynb describe --tags --exact-match    # prints $tag
 test -x ~/dynb/engine/hyprland/run.sh && test -x ~/dynb/engine/hyprland/ctl.sh && echo ok
-test -f ~/dynb/backgrounds/index.json && test -f ~/dynb/backgrounds/morning_city/manifest.json && echo ok
+test -f ~/dynb/backgrounds/index.json && test -f ~/dynb/backgrounds/koi_pond/manifest.json && echo ok
 ```
 
 The sparse set holds the engine and the default background only; `ctl.sh install <id>` adds other backgrounds later.

@@ -2,12 +2,20 @@
   "version": 2,
   "backgrounds": [
     {
+      "id": "koi_pond",
+      "name": "Koi Pond",
+      "description": "A koi pond from above: a koi school, lily pads, frogs and a colourful reef. Day turns to a starry night mirrored in the water with paper lanterns, and winter freezes it over.",
+      "author": "Ftoy99",
+      "version": "1.0.0",
+      "default": true
+    },
+    {
       "id": "morning_city",
       "name": "Morning City",
       "description": "Sunrise over a waterfront city: commuters, a train, a plane with a contrail, satellites, bird flocks, steam, flickering lamps and cherry petals.",
       "author": "Ftoy99",
       "version": "1.0.0",
-      "default": true
+      "default": false
     },
     {
       "id": "opal",

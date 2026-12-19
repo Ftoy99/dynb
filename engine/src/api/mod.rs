@@ -9,6 +9,10 @@ pub mod util;
 pub use crate::Config;
 use util::{Cv, Rng};
 
+/// Length of a scene day and year in seconds: every season has one day and night.
+pub const DAY: f32 = 240.0;
+pub const YEAR: f32 = 960.0;
+
 /// Shared per-frame state. Positions are usually fractions of width/height;
 /// `s` = height / 1440 is the pixel scale (design at 1440p, multiply sizes by `s`).
 pub struct Env {
@@ -22,6 +26,11 @@ pub struct Env {
     pub wind: f32,
     /// a gust started this tick
     pub gust: bool,
+    /// scene time of day in hours, 0..24: starts at 9, a day lasts `DAY` seconds
+    /// (`--hour H` holds it still)
+    pub hour: f32,
+    /// scene time of year, 0..1 from the start of spring: a year lasts `YEAR` seconds
+    pub year: f32,
     /// free anchor points a part can publish for later parts (morning_city: roof tops
     /// of near buildings, set by `city` on resize: (x frac centre, y frac top))
     pub roofs: Vec<(f32, f32)>,
@@ -83,6 +92,8 @@ impl Wind {
 
 pub struct World {
     env: Env,
+    /// `env.hour` stands still (`--hour`)
+    hold: bool,
     wind: Wind,
     clear: femtovg::Color,
     parts: Parts,
@@ -95,9 +106,9 @@ impl World {
     pub fn new(cfg: &Config, w: f32, h: f32, mut parts: Parts) -> Self {
         let on = |n: &str| !cfg.off.iter().any(|o| o == n);
         parts.retain(|(n, _)| on(n));
-        let env = Env { w, h, s: h / 1440.0, t: 0.0, wind: 0.25, gust: false, roofs: vec![] };
+        let env = Env { w, h, s: h / 1440.0, t: 0.0, wind: 0.25, gust: false, hour: cfg.hour.unwrap_or(9.0), year: 0.0, roofs: vec![] };
         let n = parts.len();
-        let mut wd = World { env, wind: Wind::new(65), clear: femtovg::Color::hex("#2643a8"), parts, prof: vec![0.0; n] };
+        let mut wd = World { env, hold: cfg.hour.is_some(), wind: Wind::new(65), clear: femtovg::Color::hex("#2643a8"), parts, prof: vec![0.0; n] };
         wd.resize(w, h);
         wd
     }
@@ -136,6 +147,10 @@ impl World {
     pub fn step_with(&mut self, dt: f32, mut after: impl FnMut(usize)) {
         let dt = dt.min(0.1);
         self.env.t += dt;
+        if !self.hold {
+            self.env.hour = (self.env.hour + dt * 24.0 / DAY) % 24.0;
+        }
+        self.env.year = (self.env.year + dt / YEAR) % 1.0;
         self.env.gust = self.wind.step(dt);
         self.env.wind = self.wind.value;
         for (i, (_, p)) in self.parts.iter_mut().enumerate() {

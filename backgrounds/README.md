@@ -2,7 +2,7 @@
 
 One folder per background. The engine (`engine/build.rs`) compiles in every
 folder that has `manifest.json` + `src/mod.rs`; unknown ids fall back to the
-default (`morning_city`).
+default (`koi_pond`).
 
 ```
 backgrounds/<id>/
@@ -51,6 +51,8 @@ Pull requests with new backgrounds are welcome. Checklist:
   frame clear colour.
 - `Env`: `w`, `h` (pixels), `s` = h / 1440 (design at 1440p, multiply sizes by `s`),
   `t` (scene seconds), `wind` (0.16..0.45), `gust` (gust started this tick),
+  `hour` (scene time of day, 0..24: starts at 9, a day lasts 240 s; `--hour 23` holds it),
+  `year` (0..1 from the start of spring, 960 s; both optional, they only tick),
   `roofs` (free anchor list a part can publish for later parts).
 - `util`: `Rng` (seeded, deterministic), `clamp`, `lerp`, `ease`, colours `hexa`,
   `rgba`, `hsla`; shapes `fill_rect`, `fill_circle`, `line`, `puff`;

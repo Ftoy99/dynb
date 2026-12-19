@@ -20,4 +20,4 @@ export DYNB_REPO="$repo"
 DYNB_COMMIT="$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo '?')"
 [ -n "$(git -C "$repo" status --porcelain -- engine backgrounds 2>/dev/null | head -1)" ] && DYNB_COMMIT="$DYNB_COMMIT+dirty"
 export DYNB_COMMIT
-exec "$bin" --preset "${1:-${PRESET:-morning_city}}" --fps "${2:-${FPS:-30}}" --speed "${3:-${SPEED:-1}}" 2> "$logdir/rust.log"
+exec "$bin" --preset "${1:-${PRESET:-koi_pond}}" --fps "${2:-${FPS:-30}}" --speed "${3:-${SPEED:-1}}" 2> "$logdir/rust.log"
