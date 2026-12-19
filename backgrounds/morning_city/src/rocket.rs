@@ -5,6 +5,7 @@
 
 use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
 
+use super::city::{level, Atlas, Spr};
 use super::util::{bake_radial, blit_baked, clamp, hexa, Cv, Rng};
 use super::{Env, Part};
 
@@ -69,7 +70,14 @@ pub struct Rocket {
     /// soft puffs cost one blit per frame instead of one per particle
     trail: Option<(ImageId, usize, usize)>,
     trail_tick: u32,
+    /// particle sprites: smoke, hi, fire glow, each at NL alpha levels (colour cells)
+    at: Atlas,
+    rows: [Spr; 3],
 }
+
+const NL: usize = 16;
+/// max particle alpha per group (smoke, hi, fire): level k = AMAX * (k+1)/NL
+const AMAX: [f32; 3] = [0.16, 0.18, 0.7];
 
 const TRAIL_EVERY: u32 = 4;
 const TRAIL_SCALE: f32 = 0.5;
@@ -109,6 +117,8 @@ impl Rocket {
             imgs: None,
             trail: None,
             trail_tick: 0,
+            at: Atlas::default(),
+            rows: [Spr::default(); 3],
         }
     }
 
@@ -152,6 +162,49 @@ fn grad_rect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, horiz: bool, st
 
 fn body_stops(a: &str, b: &str, d: &str) -> [(f32, femtovg::Color); 3] {
     [(0.0, hexa(a, 1.0)), (0.6, hexa(b, 1.0)), (1.0, hexa(d, 1.0))]
+}
+
+impl Rocket {
+    fn bake_parts(&mut self, c: &mut Cv) {
+        let soft = |hex: &str| {
+            let col = hexa(hex, 1.0);
+            let mut edge = col;
+            edge.a = 0.0;
+            vec![(0.0, col), (1.0, edge)]
+        };
+        let stops = [
+            soft("#ff9fd2"),
+            soft("#ffd6ec"),
+            vec![(0.0, hexa("#fff2d0", 1.0)), (0.2, hexa("#ffc070", 0.7)), (0.55, hexa("#ff7fb8", 0.22)), (1.0, hexa("#ff7fb8", 0.0))],
+        ];
+        let sizes = [128.0, 128.0, 64.0];
+        self.at.begin(16 * 130 + 8);
+        for g in 0..3 {
+            self.rows[g] = self.at.alloc_levels(sizes[g], sizes[g], NL);
+        }
+        self.at.create(c);
+        for g in 0..3 {
+            let d: f32 = sizes[g];
+            for k in 0..NL {
+                let a = AMAX[g] * (k + 1) as f32 / NL as f32;
+                let st: Vec<(f32, Color)> = stops[g].iter().map(|&(o, mut col)| {
+                    col.a *= a;
+                    (o, col)
+                }).collect();
+                self.at.paint(c, self.rows[g].level(k), false, |c| {
+                    let mut p = Path::new();
+                    p.rect(0.0, 0.0, d, d);
+                    c.fill_path(&p, &Paint::radial_gradient_stops(d / 2.0, d / 2.0, 0.0, d / 2.0, st));
+                });
+            }
+        }
+    }
+
+    /// particle quad for group `g` at alpha `a` (None = invisible)
+    fn pquad(&self, g: usize, x: f32, y: f32, r: f32, a: f32) -> Option<femtovg::Quad> {
+        let k = level(a, AMAX[g], NL)?;
+        Some(self.at.quad(self.rows[g].level(k), x - r, y - r, x + r, y + r))
+    }
 }
 
 impl Part for Rocket {
@@ -287,7 +340,7 @@ impl Part for Rocket {
             }
             return;
         }
-        let [img_smoke, img_hi, img_glow] = *self.imgs.get_or_insert_with(|| {
+        let [_, _, img_glow] = *self.imgs.get_or_insert_with(|| {
             let soft = |c: &mut Cv, hex: &str| {
                 let col = hexa(hex, 1.0);
                 let mut edge = col;
@@ -303,6 +356,9 @@ impl Part for Rocket {
             );
             [a, b, g]
         });
+        if self.rows[0].w == 0.0 {
+            self.bake_parts(c);
+        }
         // smoke + hi trail: repaint the half-res layer every TRAIL_EVERY frames
         let any_smoke = self.parts.iter().any(|p| p.g != Group::Fire);
         if any_smoke {
@@ -324,6 +380,8 @@ impl Part for Rocket {
                 c.set_render_target(RenderTarget::Image(id));
                 c.clear_rect(0, 0, iw as u32, ih as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
                 c.scale(TRAIL_SCALE, TRAIL_SCALE);
+                // all puffs in one textured-quad draw (alpha quantized to NL levels)
+                let mut quads = Vec::with_capacity(self.parts.len());
                 for p in &self.parts {
                     let u = p.age / p.life;
                     let f = fade(u);
@@ -331,15 +389,16 @@ impl Part for Rocket {
                     if r <= 0.0 || p.x + r < 0.0 || p.x - r > w || p.y + r < 0.0 || p.y - r > h {
                         continue;
                     }
-                    let (img, a) = match p.g {
-                        Group::Smoke => (img_smoke, 0.16 * f),
-                        Group::Hi => (img_hi, 0.18 * f),
+                    let (g, a) = match p.g {
+                        Group::Smoke => (0, 0.16 * f),
+                        Group::Hi => (1, 0.18 * f),
                         Group::Fire => continue,
                     };
                     if a > 0.002 {
-                        blit_baked(c, img, p.x, p.y, r, r, a);
+                        quads.extend(self.pquad(g, p.x, p.y, r, a));
                     }
                 }
+                self.at.draw(c, quads, true, Color::white());
                 c.set_render_target(RenderTarget::Screen);
                 c.restore();
             }
@@ -353,7 +412,8 @@ impl Part for Rocket {
             // trail gone: free the layer until the next launch
             c.delete_image(id);
         }
-        // flame particles stay live (fast, short-lived)
+        // flame particles stay live (fast, short-lived), one batched draw
+        let mut quads = Vec::with_capacity(32);
         for p in &self.parts {
             if p.g != Group::Fire {
                 continue;
@@ -363,8 +423,9 @@ impl Part for Rocket {
             if r <= 0.0 || p.x + r < 0.0 || p.x - r > w || p.y + r < 0.0 || p.y - r > h {
                 continue;
             }
-            glow(c, img_glow, p.x, p.y, r, r, 0.7 * fade(u));
+            quads.extend(self.pquad(2, p.x, p.y, r, 0.7 * fade(u)));
         }
+        self.at.draw(c, quads, true, Color::white());
         // pad glow
         if self.pad_k > 0.01 {
             glow(c, img_glow, PAD_X * w, PAD_Y * h - 14.0 * s, 0.11 * h, 0.06 * h, self.pad_k * 0.8);

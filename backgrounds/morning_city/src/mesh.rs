@@ -5,6 +5,7 @@
 
 use femtovg::{Color, Paint, Path};
 
+use super::city::{Atlas, Spr};
 use super::util::{clamp, fill_rect, hexa, rgba, Cv, Rng};
 use super::{Env, Part};
 
@@ -63,7 +64,19 @@ pub struct Mesh {
     uplink: Uplink,
     relink_clock: f32,
     inited: bool,
+    /// satellite sprite (bar + dot, colour) and glint disc (mask), baked per size
+    at: Atlas,
+    sat_cell: Spr,
+    /// sat centre inside its cell
+    sat_o: (f32, f32),
+    disc: Spr,
+    /// disc radius baked into `disc`
+    disc_r: f32,
+    at_key: f32,
 }
+
+/// largest glint radius in 1440p px ((5 + 14) / 2)
+const GLINT_R: f32 = 9.5;
 
 /// Qt.lighter(color, f): HSV value * f, overflow bleeds into lower saturation.
 fn lighter(hex: &str, f: f32, a: f32) -> Color {
@@ -137,6 +150,12 @@ impl Mesh {
             uplink: Uplink { on: 0.0, sat: -1, color: 0 },
             relink_clock: 0.0,
             inited: false,
+            at: Atlas::default(),
+            sat_cell: Spr::default(),
+            sat_o: (0.0, 0.0),
+            disc: Spr::default(),
+            disc_r: 0.0,
+            at_key: 0.0,
         };
         m.relink();
         for s in m.slots.iter_mut() {
@@ -421,8 +440,40 @@ fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, col: Color) {
     c.fill_path(&p, &Paint::color(col));
 }
 
+impl Mesh {
+    /// bake the satellite sprite and the glint disc for pixel scale `s`
+    fn bake(&mut self, c: &mut Cv, s: f32) {
+        // sat: bar (-3.5..3.5, -0.5..0.5) + dot (r 1.7 around +0.4, +0.4), in s units
+        let (ox, oy) = ((3.5 * s).ceil() + 1.0, (1.3 * s).ceil() + 1.0);
+        let (cw, ch) = (ox + (3.5 * s).ceil() + 1.0, oy + (2.1 * s).ceil() + 1.0);
+        let r = (GLINT_R * s).ceil();
+        let d = 2.0 * r + 2.0;
+        self.at.begin((cw + d + 8.0) as u32);
+        self.sat_cell = self.at.alloc(cw, ch);
+        self.disc = self.at.alloc(d, d);
+        self.at.create(c);
+        self.at.paint(c, self.sat_cell, false, |c| {
+            let mut bars = Path::new();
+            bars.rect(ox - 3.5 * s, oy - 0.5 * s, 7.0 * s, 1.0 * s);
+            c.fill_path(&bars, &Paint::color(hexa("#c9d4ff", 0.42)));
+            let mut dots = Path::new();
+            ngon(&mut dots, ox + 0.4 * s, oy + 0.4 * s, 1.7 * s, 8);
+            c.fill_path(&dots, &Paint::color(rgba(255, 255, 255, 0.8)));
+        });
+        self.at.paint(c, self.disc, false, |c| {
+            let mut p = Path::new();
+            ngon(&mut p, d / 2.0, d / 2.0, r, 16);
+            c.fill_path(&p, &Paint::color(Color::white()));
+        });
+        self.sat_o = (ox, oy);
+        self.disc_r = r;
+        self.at_key = s;
+    }
+}
+
 impl Part for Mesh {
     fn resize(&mut self, env: &Env) {
+        self.at_key = 0.0;
         if env.w > 0.0 && env.h > 0.0 {
             let a = env.w / env.h;
             if (a - self.aspect).abs() > 1e-4 {
@@ -520,30 +571,30 @@ impl Part for Mesh {
             fill_rect(c, 0.0, -0.75 * s, len, 1.5 * s, lighter(LASER[u.color], 1.4, u.on));
             c.restore();
         }
-        // satellites: idle bars + dots batched (slightly smaller/dimmer), glints as before
-        let mut bars = Path::new();
-        let mut dots = Path::new();
-        for p in &self.sats {
-            let (x, y) = (p.x * w, p.y * h);
-            bars.rect(x - 3.5 * s, y - 0.5 * s, 7.0 * s, 1.0 * s);
-            ngon(&mut dots, x + 0.4 * s, y + 0.4 * s, 1.7 * s, 8);
+        // satellites: baked bar + dot sprite, all in one textured-quad draw
+        if self.at_key != s {
+            self.bake(c, s);
         }
-        c.fill_path(&bars, &Paint::color(hexa("#c9d4ff", 0.42)));
-        c.fill_path(&dots, &Paint::color(rgba(255, 255, 255, 0.8)));
-        // glints: one fill per alpha level
+        let (ox, oy) = self.sat_o;
+        let quads = self.sats.iter().filter(|p| p.x > -0.01 && p.x < 1.01).map(|p| self.at.at(self.sat_cell, p.x * w - ox, p.y * h - oy)).collect();
+        self.at.draw(c, quads, true, Color::white());
+        // glints: the baked disc scaled to each radius, one draw per alpha level
         const NG: usize = 8;
-        let mut gl: [Option<Path>; NG] = Default::default();
+        let mut gl: [Vec<femtovg::Quad>; NG] = Default::default();
+        let half = self.disc.w / 2.0;
         for p in &self.sats {
             if p.glint > 0.003 {
                 let k = ((p.glint * NG as f32).ceil() as usize).clamp(1, NG) - 1;
                 let r = (5.0 + 14.0 * p.glint) * s / 2.0;
-                ngon(gl[k].get_or_insert_with(Path::new), p.x * w, p.y * h, r, 16);
+                let e = half * r / self.disc_r;
+                let (x, y) = (p.x * w, p.y * h);
+                gl[k].push(self.at.quad(self.disc, x - e, y - e, x + e, y + e));
             }
         }
-        for (k, p) in gl.iter().enumerate() {
-            if let Some(p) = p {
+        for (k, q) in gl.into_iter().enumerate() {
+            if !q.is_empty() {
                 let g = (k as f32 + 0.5) / NG as f32;
-                c.fill_path(p, &Paint::color(rgba(255, 255, 255, 0.55 * g)));
+                self.at.draw(c, q, false, rgba(255, 255, 255, 0.55 * g));
             }
         }
     }

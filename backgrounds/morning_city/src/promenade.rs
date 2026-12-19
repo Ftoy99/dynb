@@ -9,6 +9,7 @@
 //!   -> halos + lanterns + moths (live) -> pigeons -> vend spill -> vend + display
 //!   glow -> people
 
+use super::city::{level, Atlas, Spr as Cell};
 use super::people::People;
 use super::pigeons::Pigeons;
 use super::tree::Tree;
@@ -24,6 +25,10 @@ const BIN_X: f32 = 0.405;
 const LAMP_XS: [f32; 3] = [0.22, 0.52, 0.77];
 const HEAD_Y: f32 = 0.47;
 const POOL_Y: f32 = WALK_Y + 0.03;
+/// lamp head (lantern + cap + fin) baked at this many light levels (+ one "off" cell)
+const HEAD_LV: usize = 24;
+/// lamp head box around the head point, in 1440p pixels (x0, y0, x1, y1)
+const HEAD_BOX: (f32, f32, f32, f32) = (-19.0, -47.0, 19.0, 32.0);
 
 static VENDING_PNG: &[u8] = include_bytes!("../assets/vending.png");
 
@@ -104,9 +109,10 @@ struct LampSpr {
     ground: Spr,
     post: Spr,
     halo: Spr,
-    body: Spr,
-    glow: Spr,
-    top: Spr,
+    /// head cells (HEAD_LV + 1 levels, cell 0 = off) and their screen top-left
+    head: Cell,
+    hx: f32,
+    hy: f32,
 }
 
 /// paint `f` (local coordinates, origin = world point (ax, ay)) into an image covering
@@ -145,6 +151,7 @@ pub struct Promenade {
     lamps: Vec<Lamp>,
     spr: Vec<LampSpr>,
     spr_key: (f32, f32),
+    heads: Atlas,
     vend_flick: Flicker,
     vend_level: f32,
     vend_flash: f32,
@@ -173,6 +180,7 @@ impl Promenade {
             lamps,
             spr: vec![],
             spr_key: (0.0, 0.0),
+            heads: Atlas::default(),
             vend_flick: Flicker::new(seed + 7, 0.08, 0.4, 0.0),
             vend_level: 1.0,
             vend_flash: 0.0,
@@ -347,6 +355,58 @@ fn paint_post(c: &mut Cv, h: f32) {
     }
 }
 
+/// Lamp.qml head at light level `lv` (local coordinates, origin = head point):
+/// lantern body, glow, bulb, filament, highlight, cap + arm, fin
+fn paint_head(c: &mut Cv, s: f32, lv: f32) {
+    let shell_fill = Paint::linear_gradient_stops(
+        -12.0 * s,
+        0.0,
+        12.0 * s,
+        0.0,
+        [(0.0, Color::hex("#1b2155")), (0.7, Color::hex("#283073")), (1.0, Color::hex("#4a4896"))],
+    );
+    let glow_fill = Paint::linear_gradient_stops(
+        0.0,
+        -17.0 * s,
+        0.0,
+        21.0 * s,
+        [(0.0, Color::hex("#fff4fa")), (0.55, Color::hex("#ffb8de")), (1.0, Color::hex("#f080c0"))],
+    );
+    let shell = shell_path(s, 11.0, 8.0, -18.0, 14.0);
+    let glow = shell_path(s, 10.5, 7.4, -17.0, 13.0);
+    rrect(c, -9.0 * s, 24.0 * s, 18.0 * s, 6.0 * s, 3.0 * s, Color::hex("#181d4c"));
+    c.fill_path(&shell, &shell_fill);
+    c.stroke_path(&shell, &Paint::color(Color::hex("#171c4a")).with_line_width(2.2 * s));
+    if lv > 0.001 {
+        c.save();
+        c.set_global_alpha(lv);
+        c.fill_path(&glow, &glow_fill);
+        c.restore();
+        rrect(c, -3.0 * s, -10.0 * s, 6.0 * s, 20.0 * s, 3.0 * s, hexa("#ffffff", lv * 0.9));
+    }
+    if lv > 0.04 && lv < 0.5 {
+        rrect(c, -1.6 * s, -3.0 * s, 3.2 * s, 7.0 * s, 1.6 * s, hexa("#ffd2ec", 0.85));
+    }
+    rrect(c, -8.0 * s, -14.0 * s, 2.2 * s, 26.0 * s, 1.1 * s, hexa("#ffffff", 0.16 + 0.22 * lv));
+    let mut cap = Path::new();
+    cap.move_to(-17.0 * s, -17.0 * s);
+    cap.line_to(17.0 * s, -17.0 * s);
+    cap.quad_to(10.0 * s, -28.0 * s, 0.0, -34.0 * s);
+    cap.quad_to(-10.0 * s, -28.0 * s, -17.0 * s, -17.0 * s);
+    cap.close();
+    cap.rect(-1.0 * s, -44.0 * s, 2.0 * s, 11.0 * s);
+    c.fill_path(&cap, &Paint::color(Color::hex("#151a48")));
+    // swept arm: 9x2.2 rect rotated 28 deg about its centre
+    c.save();
+    c.translate(6.0 * s + 4.5 * s, -28.0 * s + 1.1 * s);
+    c.rotate(28f32.to_radians());
+    rrect(c, -4.5 * s, -1.1 * s, 9.0 * s, 2.2 * s, 1.1 * s, hexa("#ff9ad0", 0.5));
+    c.restore();
+    let mut fin = Path::new();
+    fin.circle(0.0, -46.0 * s + 2.6 * s, 2.6 * s);
+    c.fill_path(&fin, &Paint::color(hexa("#ff9ad0", 0.5 + 0.5 * lv)));
+}
+
 fn shell_path(s: f32, half: f32, bot: f32, top: f32, ctrl: f32) -> Path {
     let mut p = Path::new();
     p.move_to(-half * s, top * s);
@@ -450,31 +510,34 @@ impl Promenade {
                 (1.0, rgba(255, 140, 200, 0.0)),
             ],
         );
-        let shell_fill = Paint::linear_gradient_stops(
-            -12.0 * s,
-            0.0,
-            12.0 * s,
-            0.0,
-            [(0.0, Color::hex("#1b2155")), (0.7, Color::hex("#283073")), (1.0, Color::hex("#4a4896"))],
-        );
-        let glow_fill = Paint::linear_gradient_stops(
-            0.0,
-            -17.0 * s,
-            0.0,
-            21.0 * s,
-            [(0.0, Color::hex("#fff4fa")), (0.55, Color::hex("#ffb8de")), (1.0, Color::hex("#f080c0"))],
-        );
-        let shell = shell_path(s, 11.0, 8.0, -18.0, 14.0);
-        let glow = shell_path(s, 10.5, 7.4, -17.0, 13.0);
-        let mut cap = Path::new();
-        cap.move_to(-17.0 * s, -17.0 * s);
-        cap.line_to(17.0 * s, -17.0 * s);
-        cap.quad_to(10.0 * s, -28.0 * s, 0.0, -34.0 * s);
-        cap.quad_to(-10.0 * s, -28.0 * s, -17.0 * s, -17.0 * s);
-        cap.close();
-        cap.rect(-1.0 * s, -44.0 * s, 2.0 * s, 11.0 * s);
         let gy = WALK_Y * h;
         let hy = gy + head_off;
+        // head atlas: one row of HEAD_LV + 1 level cells per lamp, each cell at the
+        // lamp's own sub-pixel offset so it maps 1:1 onto whole screen pixels
+        let (bx0, by0, bx1, by1) = HEAD_BOX;
+        let boxes: Vec<(f32, f32, f32, f32)> = LAMP_XS
+            .iter()
+            .map(|&lx| {
+                let lx = lx * w;
+                let (x0, y0) = ((lx + bx0 * s).floor(), (hy + by0 * s).floor());
+                (x0, y0, (lx + bx1 * s).ceil() - x0, (hy + by1 * s).ceil() - y0)
+            })
+            .collect();
+        let cw = boxes.iter().fold(0.0f32, |m, b| m.max(b.2));
+        let chh = boxes.iter().fold(0.0f32, |m, b| m.max(b.3));
+        self.heads.begin(((cw as u32 + 2) * (HEAD_LV as u32 + 1)).max(64));
+        let cells: Vec<Cell> = boxes.iter().map(|_| self.heads.alloc_levels(cw, chh, HEAD_LV + 1)).collect();
+        self.heads.create(c);
+        for (i, &lx) in LAMP_XS.iter().enumerate() {
+            let (dx, dy) = (lx * w - boxes[i].0, hy - boxes[i].1);
+            for k in 0..=HEAD_LV {
+                let lv = k as f32 / HEAD_LV as f32;
+                self.heads.paint(c, cells[i].level(k), false, |c| {
+                    c.translate(dx, dy);
+                    paint_head(c, s, lv);
+                });
+            }
+        }
         let mut v = Vec::new();
         for &lx in LAMP_XS.iter() {
             let lx = lx * w;
@@ -503,24 +566,8 @@ impl Promenade {
                 p.rect(-rr, -rr, 2.0 * rr, 2.0 * rr);
                 c.fill_path(&p, &halo);
             });
-            let body = bake(c, lx, hy, -18.0 * s, -20.0 * s, 18.0 * s, 31.0 * s, |c| {
-                rrect(c, -9.0 * s, 24.0 * s, 18.0 * s, 6.0 * s, 3.0 * s, Color::hex("#181d4c"));
-                c.fill_path(&shell, &shell_fill);
-                c.stroke_path(&shell, &Paint::color(Color::hex("#171c4a")).with_line_width(2.2 * s));
-            });
-            let glow_s = bake(c, lx, hy, -12.0 * s, -18.0 * s, 12.0 * s, 24.0 * s, |c| {
-                c.fill_path(&glow, &glow_fill);
-            });
-            let top = bake(c, lx, hy, -18.0 * s, -45.0 * s, 18.0 * s, -10.0 * s, |c| {
-                c.fill_path(&cap, &Paint::color(Color::hex("#151a48")));
-                // swept arm: 9x2.2 rect rotated 28 deg about its centre
-                c.save();
-                c.translate(6.0 * s + 4.5 * s, -28.0 * s + 1.1 * s);
-                c.rotate(28f32.to_radians());
-                rrect(c, -4.5 * s, -1.1 * s, 9.0 * s, 2.2 * s, 1.1 * s, hexa("#ff9ad0", 0.5));
-                c.restore();
-            });
-            v.push(LampSpr { ground, post, halo: halo_s, body, glow: glow_s, top });
+            let i = v.len();
+            v.push(LampSpr { ground, post, halo: halo_s, head: cells[i], hx: boxes[i].0, hy: boxes[i].1 });
         }
         self.spr = v;
         self.spr_key = (w, h);
@@ -539,51 +586,41 @@ impl Promenade {
         }
     }
 
-    /// halo, lantern, moths
+    /// halos, then all lamp heads (one batched draw of baked level cells), then moths
     fn draw_lamp_heads(&self, c: &mut Cv, env: &Env) {
         let (w, h, s) = (env.w, env.h, env.s);
         let head_off = (HEAD_Y - WALK_Y) * h;
+        let mut quads = Vec::with_capacity(self.lamps.len());
+        // moths: orbit the lantern, scatter away in the dark (two brightness classes)
+        let mut moths = [Path::new(), Path::new()];
+        let mut lit = [false; 2];
         for (i, lamp) in self.lamps.iter().enumerate() {
             let lv = lamp.level.clamp(0.0, 1.0);
             let sp = &self.spr[i];
-            let (lx, ly) = (LAMP_XS[i] * w, WALK_Y * h + head_off);
             if lv > 0.001 {
                 blit(c, &sp.halo, lv);
             }
-            blit(c, &sp.body, 1.0);
-            c.save();
-            c.translate(lx, ly);
-            if lv > 0.001 {
-                c.restore();
-                blit(c, &sp.glow, lv);
-                c.save();
-                c.translate(lx, ly);
-                rrect(c, -3.0 * s, -10.0 * s, 6.0 * s, 20.0 * s, 3.0 * s, hexa("#ffffff", lv * 0.9));
-            }
-            if lv > 0.04 && lv < 0.5 {
-                rrect(c, -1.6 * s, -3.0 * s, 3.2 * s, 7.0 * s, 1.6 * s, hexa("#ffd2ec", 0.85));
-            }
-            rrect(c, -8.0 * s, -14.0 * s, 2.2 * s, 26.0 * s, 1.1 * s, hexa("#ffffff", 0.16 + 0.22 * lv));
-            c.restore();
-            blit(c, &sp.top, 1.0);
-            c.save();
-            c.translate(lx, ly);
-            let mut fin = Path::new();
-            fin.circle(0.0, -46.0 * s + 2.6 * s, 2.6 * s);
-            c.fill_path(&fin, &Paint::color(hexa("#ff9ad0", 0.5 + 0.5 * lv)));
-            // moths: orbit the lantern, scatter away in the dark
-            let sp = lamp.moth_spread;
+            // at lv <= 0.04 the original shows no filament and a near-invisible glow: use the off cell
+            let k = if lv > 0.04 { level(lv, 1.0, HEAD_LV).map_or(1, |k| k + 1) } else { 0 };
+            quads.push(self.heads.at(sp.head.level(k), sp.hx, sp.hy));
+            let (lx, ly) = (LAMP_XS[i] * w, WALK_Y * h + head_off);
+            let spread = lamp.moth_spread;
             let t = env.t;
-            let mut m = Path::new();
+            let m = (lv > 0.5) as usize;
+            lit[m] = true;
             for k in 0..3 {
                 let kf = k as f32;
                 let ph = kf * 2.1;
-                let mx = (t * (1.7 + kf * 0.6) + ph).sin() * (22.0 + 8.0 * kf) * s * sp;
-                let my = (t * (2.3 + kf * 0.4) + ph * 1.3).cos() * (16.0 + 6.0 * kf) * s * sp;
-                m.circle(mx + 1.3 * s, my + 1.3 * s, 1.3 * s);
+                let mx = (t * (1.7 + kf * 0.6) + ph).sin() * (22.0 + 8.0 * kf) * s * spread;
+                let my = (t * (2.3 + kf * 0.4) + ph * 1.3).cos() * (16.0 + 6.0 * kf) * s * spread;
+                moths[m].circle(lx + mx + 1.3 * s, ly + my + 1.3 * s, 1.3 * s);
             }
-            c.fill_path(&m, &Paint::color(hexa("#fff4fb", if lv > 0.5 { 0.85 } else { 0.18 })));
-            c.restore();
+        }
+        self.heads.draw(c, quads, true, Color::white());
+        for m in 0..2 {
+            if lit[m] {
+                c.fill_path(&moths[m], &Paint::color(hexa("#fff4fb", if m == 1 { 0.85 } else { 0.18 })));
+            }
         }
     }
 
@@ -657,7 +694,7 @@ impl Part for Promenade {
                 c.delete_image(f.img);
             }
             for sp in self.spr.drain(..) {
-                for s in [sp.ground, sp.post, sp.halo, sp.body, sp.glow, sp.top] {
+                for s in [sp.ground, sp.post, sp.halo] {
                     c.delete_image(s.img);
                 }
             }

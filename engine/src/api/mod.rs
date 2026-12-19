@@ -2,6 +2,7 @@
 //! builds a `World` from a list of `Part`s; the engine steps and draws it.
 //! Cheat-sheet: `backgrounds/README.md`.
 
+pub mod kit;
 pub mod util;
 
 pub use crate::Config;

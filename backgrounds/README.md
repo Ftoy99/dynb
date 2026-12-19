@@ -52,7 +52,33 @@ Pull requests with new backgrounds are welcome. Checklist:
   `rgba`, `hsla`; shapes `fill_rect`, `fill_circle`, `line`, `puff`;
   `Cache` (paint once, blit each frame), `bake_radial` + `blit_baked` (soft sprite),
   `Xf` + `append_xf` (many same-paint shapes in one path).
+- `kit` (speed kit, docs in `engine/src/api/kit.rs`): `BoxCache` (Cache for a
+  bounding box only), `Atlas` + `Spr` (sprite sheet: bake shapes once, draw any
+  number of them as quads in ONE call with `Atlas::draw`), `alloc_levels` +
+  `Spr::level` + `level()` (same shape at N alpha levels = per-item fade without
+  extra draws), `paint_puff` (soft round sprite for glows, smoke, steam).
 - Drawing is femtovg (`Path`, `Paint`, `c.fill_path`).
+
+## Making it cheap
+
+Target: the whole background under 0.3 ms/frame of CPU at 2560x1440 (a wallpaper
+should cost next to nothing). `engine/template` already follows the pattern:
+a static `Cache` layer + one batched sprite layer.
+
+- Bake everything static: `Cache` (full screen) or `kit::BoxCache` (its box).
+  Painted once after a resize, then one blit per frame.
+- Batch moving things: bake each shape once into a `kit::Atlas`, then push one
+  quad per item and call `Atlas::draw` once per tint. 100 sprites = 1 draw.
+- Fades and blinks: bake alpha levels (`alloc_levels`, pick with `level()`),
+  do not build a new paint per item.
+- No per-frame paths with many points, no per-frame gradients (`puff`,
+  `radial_gradient`): bake them (`paint_puff`, `bake_radial`).
+- Trust the numbers, not the guess. Profile one frame per part:
+
+      DYNB_PROF=1 engine/target/release/dynb --preset <id> --shot /tmp/x.png 40 2560x1440
+
+  prints PROF per part (ms/frame), flush, cpu and mem; `DYNB_PROF=2` adds GL call
+  counts. A part over ~0.05 ms is worth a look; compare before/after shots.
 
 ## Perf rules
 

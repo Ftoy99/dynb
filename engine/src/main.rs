@@ -2,6 +2,8 @@
 //! One process, one layer-shell surface per output, femtovg on EGL/GLES3.
 //! Draws at the configured fps (not vsync) and skips outputs the
 //! compositor is not showing (no frame callback = not visible).
+//! Idle costs nothing: paused, or no output visible, the loop sleeps in poll()
+//! until the compositor, the tray or a signal wakes it (no timer ticks).
 
 #[allow(dead_code)]
 mod api;
@@ -46,6 +48,7 @@ use wayland_client::{
 static SIG_TOGGLE: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_usr1(_: libc::c_int) {
     SIG_TOGGLE.store(true, Relaxed);
+    tray::poke();
 }
 
 fn write_state(paused: bool) {
@@ -140,55 +143,24 @@ struct Screen {
 }
 
 /// One simulated + drawn scene per distinct output size. Outputs of the same
-/// size show the same frame: it is drawn once on the first of them, then copied
-/// to the others with a GPU blit (no second tessellation, flush or upload).
+/// size show the same frame: it is drawn once on the first of them, then blitted
+/// from that surface's back buffer straight into the others' (no second
+/// tessellation, flush or upload, no extra copy buffer).
 struct Group {
     size: (u32, u32),
     world: api::World,
-    /// copy of the drawn frame for the other outputs of this size
-    copy: Option<FrameCopy>,
 }
 
-/// Offscreen colour buffer the drawn frame is blitted into, then out of.
-struct FrameCopy {
-    fbo: glow::Framebuffer,
-    rb: glow::Renderbuffer,
-}
-impl FrameCopy {
-    unsafe fn new(g: &glow::Context, (w, h): (u32, u32)) -> Self {
-        use glow::HasContext;
-        unsafe {
-            let rb = g.create_renderbuffer().expect("renderbuffer");
-            g.bind_renderbuffer(glow::RENDERBUFFER, Some(rb));
-            g.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, w as i32, h as i32);
-            let fbo = g.create_framebuffer().expect("framebuffer");
-            g.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-            g.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::RENDERBUFFER, Some(rb));
-            g.bind_framebuffer(glow::FRAMEBUFFER, None);
-            g.bind_renderbuffer(glow::RENDERBUFFER, None);
-            FrameCopy { fbo, rb }
-        }
-    }
-    unsafe fn delete(self, g: &glow::Context) {
-        use glow::HasContext;
-        unsafe {
-            g.delete_framebuffer(self.fbo);
-            g.delete_renderbuffer(self.rb);
-        }
-    }
-    /// current surface's back buffer -> copy (`save`), or copy -> back buffer
-    unsafe fn blit(&self, g: &glow::Context, (w, h): (u32, u32), save: bool) {
-        use glow::HasContext;
-        let (rd, dr) = if save { (None, Some(self.fbo)) } else { (Some(self.fbo), None) };
-        let (w, h) = (w as i32, h as i32);
-        unsafe {
-            // femtovg may leave a scissor on; it clips blits too
-            g.disable(glow::SCISSOR_TEST);
-            g.bind_framebuffer(glow::READ_FRAMEBUFFER, rd);
-            g.bind_framebuffer(glow::DRAW_FRAMEBUFFER, dr);
-            g.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
-            g.bind_framebuffer(glow::FRAMEBUFFER, None);
-        }
+/// Copy the current read surface's back buffer to the current draw surface
+/// (`eglMakeCurrent(draw = other output, read = drawn output)`).
+unsafe fn blit_screen(g: &glow::Context, (w, h): (u32, u32)) {
+    use glow::HasContext;
+    let (w, h) = (w as i32, h as i32);
+    unsafe {
+        // femtovg may leave a scissor on; it clips blits too
+        g.disable(glow::SCISSOR_TEST);
+        g.bind_framebuffer(glow::FRAMEBUFFER, None);
+        g.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
     }
 }
 
@@ -201,7 +173,7 @@ struct App {
     screens: Vec<Screen>,
     /// one femtovg canvas (renderer, shaders, images) shared by all outputs
     canvas: Option<Canvas<OpenGl>>,
-    /// raw GL for the frame copies
+    /// raw GL for the output-to-output blits
     glc: Option<glow::Context>,
     groups: Vec<Group>,
     cfg: Config,
@@ -362,16 +334,17 @@ impl App {
             Some(g) => {
                 g.size = new;
                 g.world.resize(bw as f32, bh as f32);
-                if let (Some(c), Some(glc)) = (g.copy.take(), &self.glc) {
-                    unsafe { c.delete(glc) };
-                }
             }
             None => self.groups.push(Group {
                 size: new,
                 world: backgrounds::make_world(&self.cfg.preset, &self.cfg, bw as f32, bh as f32),
-                copy: None,
             }),
         }
+    }
+
+    /// Any output that can take a frame now (configured, visible: its frame callback came).
+    fn any_ready(&self) -> bool {
+        self.screens.iter().any(|s| s.configured && s.frame_ok && s.egl_surface.is_some())
     }
 
     fn render(&mut self, dt: f32, qh: &QueueHandle<Self>) {
@@ -392,38 +365,47 @@ impl App {
                 .iter_mut()
                 .filter(|s| s.size == size && s.configured && s.frame_ok && s.egl_surface.is_some())
                 .collect();
-            let n = ready.len();
-            let mut drawn = false;
-            for (k, s) in ready.iter_mut().enumerate() {
+            // draw on the first output that takes the context
+            let Some(k0) = ready.iter().position(|s| {
                 let es = s.egl_surface.unwrap();
-                if gl.egl.make_current(gl.display, Some(es), Some(es), Some(gl.context)).is_err() {
+                gl.egl.make_current(gl.display, Some(es), Some(es), Some(gl.context)).is_ok()
+            }) else {
+                continue;
+            };
+            let src = ready[k0].egl_surface.unwrap();
+            canvas.set_size(size.0, size.1, 1.0);
+            g.world.draw(canvas);
+            let t = Instant::now();
+            canvas.flush();
+            self.u_flush += t.elapsed().as_secs_f64();
+            // the others: blit from the drawn back buffer before it is swapped away
+            for s in ready[k0 + 1..].iter_mut() {
+                let es = s.egl_surface.unwrap();
+                let t3 = Instant::now();
+                if gl.egl.make_current(gl.display, Some(es), Some(src), Some(gl.context)).is_err() {
                     continue;
                 }
-                let t3 = Instant::now();
-                if !drawn {
-                    canvas.set_size(size.0, size.1, 1.0);
-                    g.world.draw(canvas);
-                    let t = Instant::now();
-                    canvas.flush();
-                    self.u_flush += t.elapsed().as_secs_f64();
-                    if k + 1 < n {
-                        let c = g.copy.get_or_insert_with(|| unsafe { FrameCopy::new(glc, size) });
-                        unsafe { c.blit(glc, size, true) };
-                    }
-                } else if let Some(c) = &g.copy {
-                    unsafe { c.blit(glc, size, false) };
-                }
-                let t4 = Instant::now();
+                unsafe { blit_screen(glc, size) };
                 s.frame_ok = false;
                 let surf = s.layer.wl_surface();
                 surf.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surf.clone()));
                 let _ = gl.egl.swap_buffers(gl.display, es);
                 // the copy to a further output is counted as its swap (present cost)
-                self.u_swap += if drawn { t3.elapsed() } else { t4.elapsed() }.as_secs_f64();
-                drawn = true;
+                self.u_swap += t3.elapsed().as_secs_f64();
                 s.frames += 1;
-                drew = true;
             }
+            let t4 = Instant::now();
+            if k0 + 1 < ready.len() {
+                let _ = gl.egl.make_current(gl.display, Some(src), Some(src), Some(gl.context));
+            }
+            let s = &mut ready[k0];
+            s.frame_ok = false;
+            let surf = s.layer.wl_surface();
+            surf.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surf.clone()));
+            let _ = gl.egl.swap_buffers(gl.display, src);
+            self.u_swap += t4.elapsed().as_secs_f64();
+            s.frames += 1;
+            drew = true;
         }
         if drew {
             self.u_ticks += 1;
@@ -583,7 +565,6 @@ fn shot(cfg: &Config) {
     let mut canvas = Canvas::new(renderer).unwrap();
     canvas.set_size(w, h, 1.0);
     let glc = unsafe { glow::Context::from_loader_function(|n| egl.get_proc_address(n).map_or(std::ptr::null(), |p| p as *const c_void)) };
-    let copy = (outs > 1).then(|| unsafe { FrameCopy::new(&glc, (w, h)) });
     let mut present_s = 0.0;
     let mut world = backgrounds::make_world(&cfg.preset, cfg, w as f32, h as f32);
     let dt = 1.0 / 30.0;
@@ -615,15 +596,16 @@ fn shot(cfg: &Config) {
         let tf = Instant::now();
         canvas.flush();
         flush_s += tf.elapsed().as_secs_f64();
-        if let Some(c) = &copy {
+        if outs > 1 {
+            // as live: blit the drawn back buffer into the others, then swap it
             let tp = Instant::now();
-            unsafe { c.blit(&glc, (w, h), true) };
-            let _ = egl.swap_buffers(display, surf);
             for &o in &surfs[1..] {
-                egl.make_current(display, Some(o), Some(o), Some(ctx)).unwrap();
-                unsafe { c.blit(&glc, (w, h), false) };
+                egl.make_current(display, Some(o), Some(surf), Some(ctx)).unwrap();
+                unsafe { blit_screen(&glc, (w, h)) };
                 let _ = egl.swap_buffers(display, o);
             }
+            egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
+            let _ = egl.swap_buffers(display, surf);
             present_s += tp.elapsed().as_secs_f64();
         }
     }
@@ -677,6 +659,11 @@ fn shot(cfg: &Config) {
             let c: Vec<String> = cn[i].iter().map(|v| format!("{:>7.0}", *v as f64 / m as f64)).collect();
             eprintln!("BREAK {name:10} {:7.3} {:7.3} {}", d * 1000.0 / m as f64, fl[i] * 1000.0 / m as f64, c.join(" "));
         }
+    }
+    if outs > 1 {
+        // the PNG is the last output: checks the copy
+        let o = surfs[outs - 1];
+        egl.make_current(display, Some(o), Some(o), Some(ctx)).unwrap();
     }
     let mut px = [0u8; 4];
     unsafe {
@@ -780,12 +767,17 @@ fn main() {
         screen_fps: std::sync::Mutex::new(vec![]),
         preset: std::sync::Mutex::new(cfg.preset.clone()),
     });
+    // wake pipe: the tray and SIGUSR1 write a byte, the loop polls the read end
+    let mut wake = [-1i32; 2];
+    if unsafe { libc::pipe2(wake.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } == 0 {
+        tray::WAKE_FD.store(wake[1], Relaxed);
+    }
     unsafe {
         libc::signal(libc::SIGUSR1, on_usr1 as extern "C" fn(libc::c_int) as libc::sighandler_t);
     }
     write_state(false);
     report::write_info(&cfg, None);
-    tray::spawn(sh.clone());
+    let tray_thread = tray::spawn(sh.clone());
 
     let mut cur_fps = sh.fps.load(Relaxed).max(1);
     let mut period = Duration::from_secs_f32(1.0 / cur_fps as f32);
@@ -795,6 +787,7 @@ fn main() {
     let mut log_t = Instant::now();
     let mut log_frames: Vec<u32> = vec![];
     let mut trims = 0;
+    let publish = Duration::from_secs(3);
     while !app.exit && !sh.quit.load(Relaxed) {
         // pause toggle: from SIGUSR1 (ctl.sh) or the tray
         if SIG_TOGGLE.swap(false, Relaxed) {
@@ -804,6 +797,7 @@ fn main() {
         if want != paused {
             paused = want;
             write_state(paused);
+            tray_thread.unpark(); // icon + stats now
             next = Instant::now();
             pub_t = Instant::now();
             for s in app.screens.iter_mut() {
@@ -820,33 +814,44 @@ fn main() {
         let sim_dt = cfg.speed / cur_fps as f32;
         let _ = conn.flush();
         let now = Instant::now();
-        // paused: no rendering, long poll (tray/signal wake within 250 ms)
-        let wait = if paused { Duration::from_millis(250) } else { next.saturating_duration_since(now) };
-        if let Some(guard) = queue.prepare_read() {
-            let fd = guard.connection_fd().as_raw_fd();
-            let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-            let ms = wait.as_millis().min(1000) as i32;
-            let r = unsafe { libc::poll(&mut pfd, 1, ms) };
-            if r > 0 {
-                let _ = guard.read();
-            }
-        }
-        if queue.dispatch_pending(&mut app).is_err() {
+        // One wakeup per drawn frame: before the tick only the wake pipe is
+        // watched (compositor events wait at most one frame); at the tick the
+        // socket is read without blocking; nothing to draw on (paused, or every
+        // output hidden: no frame callback) = sleep on socket + pipe, no timer
+        // (hidden: one wake per usage publish).
+        let wait = if paused {
+            Some(None)
+        } else if now < next {
+            None
+        } else {
+            Some(Some(Duration::ZERO))
+        };
+        let ok = match wait {
+            None => pump(&mut queue, &mut app, wake[0], false, Some(next - now)),
+            Some(t) => pump(&mut queue, &mut app, wake[0], true, t),
+        };
+        if !ok {
             break;
         }
-        if paused {
+        if paused || Instant::now() < next {
             continue;
         }
-        let now = Instant::now();
-        if now >= next {
+        if !app.any_ready() {
+            let left = publish.saturating_sub(pub_t.elapsed());
+            if !pump(&mut queue, &mut app, wake[0], true, Some(left)) {
+                break;
+            }
+        }
+        if app.any_ready() {
+            let now = Instant::now();
             app.render(sim_dt, &qh);
             next += period;
-            if now > next + period * 4 {
-                next = now + period; // fell behind: don't burst
+            if next < now {
+                next = now + period; // fell behind (or was hidden): don't burst
             }
         }
         let el = pub_t.elapsed();
-        if el >= Duration::from_secs(3) {
+        if el >= publish {
             let secs = el.as_secs_f32();
             if log_frames.len() != app.screens.len() {
                 log_frames = vec![0; app.screens.len()];
@@ -877,4 +882,40 @@ fn main() {
             log_t = Instant::now();
         }
     }
+}
+
+/// Sleep in poll() on the wake pipe and (`wl`) the Wayland socket, at most
+/// `timeout` (None = until woken), then read and dispatch what came.
+/// False when the connection is gone.
+fn pump(queue: &mut wayland_client::EventQueue<App>, app: &mut App, wake_fd: i32, wl: bool, timeout: Option<Duration>) -> bool {
+    let guard = if wl {
+        match queue.prepare_read() {
+            Some(g) => Some(g),
+            // events already queued: dispatch them, don't sleep
+            None => return queue.dispatch_pending(app).is_ok(),
+        }
+    } else {
+        None
+    };
+    let mut pfd = [
+        libc::pollfd { fd: wake_fd, events: libc::POLLIN, revents: 0 },
+        libc::pollfd { fd: guard.as_ref().map_or(-1, |g| g.connection_fd().as_raw_fd()), events: libc::POLLIN, revents: 0 },
+    ];
+    // round up: a timer that fires a hair early would cost a second wakeup
+    let ms = timeout.map_or(-1, |t| (t.as_micros().div_ceil(1000)).min(i32::MAX as u128) as i32);
+    let r = unsafe { libc::poll(pfd.as_mut_ptr(), 2, ms) };
+    if r > 0 && pfd[0].revents != 0 {
+        let mut buf = [0u8; 64];
+        while unsafe { libc::read(wake_fd, buf.as_mut_ptr() as *mut c_void, buf.len()) } > 0 {}
+    }
+    if let Some(g) = guard {
+        if r > 0 && pfd[1].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0 {
+            if let Err(wayland_client::backend::WaylandError::Io(e)) = g.read() {
+                if e.kind() != std::io::ErrorKind::WouldBlock {
+                    return false;
+                }
+            }
+        }
+    }
+    queue.dispatch_pending(app).is_ok()
 }

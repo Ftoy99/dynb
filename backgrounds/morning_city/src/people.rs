@@ -242,6 +242,43 @@ pub struct People {
     vended: bool,
     /// per agent: walk-cycle sprite atlas (None while off screen)
     atlas: Vec<Option<Atlas>>,
+    /// per agent: last standing pose (lean, chat, buy, watch, photo), re-baked only
+    /// when its pose key changes (see `pose_key`)
+    pose: Vec<Option<PoseImg>>,
+    /// atlas images of agents that left, kept for the next new atlas (creating a
+    /// large image costs about a millisecond)
+    pool: Vec<(ImageId, u32, u32)>,
+}
+
+/// at most this many spare atlas images
+const POOL_MAX: usize = 2;
+
+/// One standing pose of one agent, baked into its own image.
+struct PoseImg {
+    img: ImageId,
+    key: (u8, u8, u32, u32),
+    cw: f32,
+    ch: f32,
+    ox: f32,
+    oy: f32,
+}
+
+/// cell box of a standing pose (arms up, phone glow): a bit larger than a walk cell
+const POSE_BOX: (f32, f32, f32, f32) = (-0.62, -1.32, 0.62, 0.08);
+
+/// Standing agents move only through the state time `st` (idle bob, head, talking
+/// arms, waves), so they are baked at `st` rounded down to a step and re-baked when
+/// the step changes: 6 Hz for the slow idle motion (under 1 px per step), 30 Hz for
+/// talking and waving. None = draw live (dogs, cyclists, camera flash, walking).
+fn pose_key(a: &Agent, h: f32) -> Option<((u8, u8, u32, u32), f32)> {
+    let still = matches!(a.state, St::Lean | St::Chat | St::Buy | St::Watch | St::Photo);
+    if !still || a.dog || a.cyclist || a.flash > 0.01 {
+        return None;
+    }
+    let fast = a.act == Act::Wave || (a.state == St::Chat && (((a.st / 1.8).floor() as i64 + a.id as i64) % 2 == 0));
+    let rate = if fast { 30.0 } else { 6.0 };
+    let step = (a.st * rate).floor();
+    Some(((a.state as u8, a.act as u8, step as u32, h.to_bits()), step / rate))
 }
 
 /// Walk-cycle frames per atlas. Walkers advance about 0.2 rad of phase per 30 fps
@@ -254,7 +291,10 @@ const COLS: u32 = 6;
 /// lazily the first time a frame is needed; rebuilt when the key changes.
 struct Atlas {
     img: ImageId,
-    key: (u32, u32, bool, bool),
+    key: (u32, u32, bool, bool, bool),
+    /// image size (a pooled image can be a bit larger than the grid)
+    iw: f32,
+    ih: f32,
     cw: f32,
     ch: f32,
     /// feet origin inside a cell (integer pixels)
@@ -274,8 +314,10 @@ fn cell_box(cyclist: bool) -> (f32, f32, f32, f32) {
 
 /// walking poses depend only on the phase (plus the atlas key): sprite them.
 /// Dogs (tail wags on state time), errands, chats, sips, waves are drawn live.
+/// Walking to the vending machine is the same pose (minus the phone) once the
+/// agent has reached the back lane (before that its size changes every tick).
 fn cacheable(a: &Agent) -> bool {
-    a.state == St::Walk && a.act == Act::None && !a.dog && a.flash <= 0.01
+    (a.state == St::Walk || (a.state == St::ToVend && a.lane <= 0.0)) && a.act == Act::None && !a.dog && a.flash <= 0.01
 }
 
 // sim.js createCrowd defaults
@@ -293,7 +335,8 @@ impl People {
         let mut rng = Rng::new(seed);
         let agents = (0..n).map(|i| new_agent(&mut rng, p_dog, i, i + cyclists >= n, true)).collect();
         let atlas = (0..n).map(|_| None).collect();
-        People { rng, vend_x, vend_busy: -1, p_dog, agents, order: Vec::with_capacity(n), vended: false, atlas }
+        let pose = (0..n).map(|_| None).collect();
+        People { rng, vend_x, vend_busy: -1, p_dog, agents, order: Vec::with_capacity(n), vended: false, atlas, pose, pool: vec![] }
     }
 
     /// true when someone finished buying at the vending machine during the last step
@@ -495,7 +538,10 @@ impl People {
         for (i, at) in self.atlas.iter_mut().enumerate() {
             if ag[i].state == St::Off {
                 if let Some(at) = at.take() {
-                    c.delete_image(at.img);
+                    give_back(c, &mut self.pool, at);
+                }
+                if let Some(pi) = self.pose[i].take() {
+                    c.delete_image(pi.img);
                 }
             }
         }
@@ -505,12 +551,13 @@ impl People {
             let y = (walk_y + 0.013 + 0.06 * a.lane) * env.h;
             let h = 0.13 * env.h * (0.92 + 0.25 * a.lane);
             if cacheable(a) {
-                let key = (a.style, h.to_bits(), a.run, a.drink);
+                // ToVend never shows the phone (Walk does for tint 2 without a drink)
+                let key = (a.style, h.to_bits(), a.run, a.drink, a.state == St::ToVend && a.tint == 2);
                 let slot = &mut self.atlas[i];
                 if slot.as_ref().is_some_and(|at| at.key != key) {
-                    c.delete_image(slot.take().unwrap().img);
+                    give_back(c, &mut self.pool, slot.take().unwrap());
                 }
-                let at = slot.get_or_insert_with(|| new_atlas(c, a, h, key));
+                let at = slot.get_or_insert_with(|| new_atlas(c, &mut self.pool, a, h, key));
                 let tau = 2.0 * PI;
                 let f = ((a.phase.rem_euclid(tau) / tau * FRAMES as f32).round() as u32) % FRAMES;
                 if at.done & (1 << f) == 0 {
@@ -519,7 +566,7 @@ impl People {
                 // integer pixels: the sprite maps 1:1 onto the screen (crisp, no resampling)
                 let (x, y) = ((a.x * env.w).round(), y.round());
                 let (cx, cy) = ((f % COLS) as f32 * at.cw, (f / COLS) as f32 * at.ch);
-                let (aw, ah) = (at.cw * COLS as f32, at.ch * FRAMES.div_ceil(COLS) as f32);
+                let (aw, ah) = (at.iw, at.ih);
                 c.save();
                 c.translate(x, y);
                 c.scale(a.face, 1.0);
@@ -532,6 +579,27 @@ impl People {
                     draw_blink(c, a, h);
                 }
                 c.restore();
+            } else if let Some((key, st)) = pose_key(a, h) {
+                let slot = &mut self.pose[i];
+                let pi = slot.get_or_insert_with(|| new_pose(c, h));
+                if pi.key != key {
+                    if (pi.cw, pi.ch) != (new_pose_size(h).2, new_pose_size(h).3) {
+                        c.delete_image(pi.img);
+                        *pi = new_pose(c, h);
+                    }
+                    bake_pose(c, pi, a, h, st);
+                    pi.key = key;
+                }
+                let (x, y) = ((a.x * env.w).round(), y.round());
+                c.save();
+                c.translate(x, y);
+                c.scale(a.face, 1.0);
+                let mut p = Path::new();
+                p.rect(-pi.ox, -pi.oy, pi.cw, pi.ch);
+                let mut pt = Paint::image(pi.img, -pi.ox, -pi.oy, pi.cw, pi.ch, 0.0, 1.0);
+                pt.set_anti_alias(false);
+                c.fill_path(&p, &pt);
+                c.restore();
             } else {
                 c.save();
                 c.translate(a.x * env.w, y);
@@ -542,18 +610,67 @@ impl People {
     }
 }
 
-fn new_atlas(c: &mut Cv, a: &Agent, h: f32, key: (u32, u32, bool, bool)) -> Atlas {
+/// (ox, oy, cw, ch) of a pose image for person height h
+fn new_pose_size(h: f32) -> (f32, f32, f32, f32) {
+    let (x0, y0, x1, y1) = POSE_BOX;
+    let (ox, oy) = ((-x0 * h).ceil() + 1.0, (-y0 * h).ceil() + 1.0);
+    (ox, oy, ox + (x1 * h).ceil() + 1.0, oy + (y1 * h).ceil() + 1.0)
+}
+
+fn new_pose(c: &mut Cv, h: f32) -> PoseImg {
+    let (ox, oy, cw, ch) = new_pose_size(h);
+    let img = c
+        .create_image_empty(cw as usize, ch as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
+        .expect("people pose");
+    PoseImg { img, key: (u8::MAX, 0, 0, 0), cw, ch, ox, oy }
+}
+
+/// paint agent `a` (facing right, state time `st`) into its pose image
+fn bake_pose(c: &mut Cv, pi: &PoseImg, a: &Agent, h: f32, st: f32) {
+    let mut b = a.clone();
+    b.st = st;
+    b.face = 1.0;
+    b.bake = true;
+    c.set_render_target(RenderTarget::Image(pi.img));
+    c.clear_rect(0, 0, pi.cw as u32, pi.ch as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+    c.save();
+    c.reset_transform();
+    c.reset_scissor();
+    c.translate(pi.ox, pi.oy);
+    // no anti-aliasing: same look as the live drawing it replaces, and cheaper
+    draw_person(c, &b, h);
+    c.restore();
+    c.set_render_target(RenderTarget::Screen);
+}
+
+/// put an atlas image into the spare pool (the oldest spare is freed when full)
+fn give_back(c: &mut Cv, pool: &mut Vec<(ImageId, u32, u32)>, at: Atlas) {
+    pool.push((at.img, at.iw as u32, at.ih as u32));
+    if pool.len() > POOL_MAX {
+        c.delete_image(pool.remove(0).0);
+    }
+}
+
+fn new_atlas(c: &mut Cv, pool: &mut Vec<(ImageId, u32, u32)>, a: &Agent, h: f32, key: (u32, u32, bool, bool, bool)) -> Atlas {
     let (x0, y0, x1, y1) = cell_box(a.cyclist);
     let (ox, oy) = ((-x0 * h).ceil() + 1.0, (-y0 * h).ceil() + 1.0);
     let (cw, ch) = (ox + (x1 * h).ceil() + 1.0, oy + (y1 * h).ceil() + 1.0);
     let (aw, ah) = (cw as u32 * COLS, ch as u32 * FRAMES.div_ceil(COLS));
-    let img = c
-        .create_image_empty(aw as usize, ah as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-        .expect("people atlas");
+    // reuse a spare that is large enough but not much larger (memory)
+    let fit = pool.iter().position(|&(_, w, h)| w >= aw && h >= ah && (w * h) as f32 <= 1.6 * (aw * ah) as f32);
+    let (img, iw, ih) = match fit {
+        Some(k) => pool.remove(k),
+        None => {
+            let img = c
+                .create_image_empty(aw as usize, ah as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
+                .expect("people atlas");
+            (img, aw, ah)
+        }
+    };
     c.set_render_target(RenderTarget::Image(img));
-    c.clear_rect(0, 0, aw, ah, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+    c.clear_rect(0, 0, iw, ih, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
     c.set_render_target(RenderTarget::Screen);
-    Atlas { img, key, cw, ch, ox, oy, done: 0 }
+    Atlas { img, key, iw: iw as f32, ih: ih as f32, cw, ch, ox, oy, done: 0 }
 }
 
 /// paint walk frame `f` (phase f / FRAMES of a cycle, facing right) into its cell
@@ -1186,3 +1303,4 @@ fn aap(col: Color) -> Paint {
     p.set_anti_alias(AA.load(Relaxed));
     p
 }
+

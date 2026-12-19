@@ -4,10 +4,10 @@
 use std::{
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use ksni::{
@@ -19,6 +19,21 @@ use ksni::{
 pub const FPS_CHOICES: [u32; 3] = [120, 60, 30];
 /// Engine update check interval (git fetch only).
 const CHECK_EVERY_SECS: u64 = 6 * 3600;
+/// Tray stats refresh while drawing. Paused: none (the menu refreshes when it opens).
+const REFRESH: Duration = Duration::from_secs(5);
+
+/// Write end of the render loop's wake pipe (-1 = none). The render loop sleeps
+/// in poll() with no timer while paused; `poke` wakes it.
+pub static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
+
+/// Wake the render loop (pause, fps or quit changed). Async-signal-safe.
+pub fn poke() {
+    let fd = WAKE_FD.load(Relaxed);
+    if fd >= 0 {
+        let b = 1u8;
+        unsafe { libc::write(fd, &b as *const u8 as *const libc::c_void, 1) };
+    }
+}
 
 /// State shared between the render loop and the tray thread.
 pub struct Shared {
@@ -215,6 +230,9 @@ fn pixmap(size: i32, paused: bool) -> Icon {
 
 struct DynbTray {
     sh: Arc<Shared>,
+    /// CPU sample for the stats line: (process ticks, when)
+    cpu_prev: (u64, Instant),
+    cpu_pct: f32,
     stats: String,
     /// (id, label) shown in the Preset menu
     installed: Vec<(String, String)>,
@@ -229,6 +247,38 @@ impl DynbTray {
     fn toggle(&mut self) {
         let p = self.sh.paused.load(Relaxed);
         self.sh.paused.store(!p, Relaxed);
+        poke();
+    }
+    /// Re-read stats, usage, presets, bench and update state (a few small files).
+    fn refresh(&mut self) {
+        let p = self.sh.paused.load(Relaxed);
+        let now = Instant::now();
+        let secs = now.duration_since(self.cpu_prev.1).as_secs_f64();
+        // a menu opened right after a refresh keeps the last figure (too short a window)
+        if secs >= 1.0 {
+            let t = read_cpu_ticks().unwrap_or(self.cpu_prev.0);
+            let tck = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+            self.cpu_pct = (t.saturating_sub(self.cpu_prev.0) as f64 / tck / secs * 100.0) as f32;
+            self.cpu_prev = (t, now);
+        }
+        let fps = if p {
+            "paused".to_string()
+        } else {
+            let v = self.sh.screen_fps.lock().map(|v| v.clone()).unwrap_or_default();
+            if v.is_empty() { "?".into() } else { v.iter().map(|f| format!("{f:.0}")).collect::<Vec<_>>().join("/") }
+        };
+        self.stats = format!(
+            "DynB v{} · CPU {:.1}% of a core · RAM {} MB · drawn fps {fps}",
+            env!("CARGO_PKG_VERSION"),
+            self.cpu_pct,
+            read_rss_mb().unwrap_or(0)
+        );
+        self.installed = installed_presets();
+        self.usage = read_usage();
+        self.last_bench = read_last_bench();
+        let u = read_update_cache();
+        self.update_ahead = (u.1, u.2);
+        self.auto_check = get_setting("UPDATE").as_deref() != Some("off");
     }
 }
 
@@ -256,6 +306,10 @@ impl ksni::Tray for DynbTray {
     }
     fn activate(&mut self, _x: i32, _y: i32) {
         self.toggle();
+    }
+    /// fresh stats when the menu opens (no polling needed while paused)
+    fn menu_about_to_show(&mut self) {
+        self.refresh();
     }
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let paused = self.sh.paused.load(Relaxed);
@@ -303,6 +357,7 @@ impl ksni::Tray for DynbTray {
                         if let Some(&f) = FPS_CHOICES.get(i) {
                             t.sh.fps.store(f, Relaxed);
                             set_setting("FPS", &f.to_string());
+                            poke();
                         }
                     }),
                     options: FPS_CHOICES
@@ -358,7 +413,10 @@ impl ksni::Tray for DynbTray {
             .into(),
             StandardItem {
                 label: "Quit".into(),
-                activate: Box::new(|t: &mut Self| t.sh.quit.store(true, Relaxed)),
+                activate: Box::new(|t: &mut Self| {
+                    t.sh.quit.store(true, Relaxed);
+                    poke();
+                }),
                 ..Default::default()
             }
             .into(),
@@ -437,10 +495,14 @@ fn read_rss_mb() -> Option<u64> {
 }
 
 /// Start the tray thread. Never fails the app: no watcher/dbus just means no tray.
-pub fn spawn(sh: Arc<Shared>) {
+/// It sleeps until the next refresh (every `REFRESH` while drawing, none while
+/// paused) or until the render loop unparks it (pause toggled).
+pub fn spawn(sh: Arc<Shared>) -> std::thread::Thread {
     std::thread::spawn(move || {
         let tray = DynbTray {
             sh: sh.clone(),
+            cpu_prev: (read_cpu_ticks().unwrap_or(0), Instant::now()),
+            cpu_pct: 0.0,
             stats: "DynB: starting...".into(),
             installed: installed_presets(),
             usage: read_usage(),
@@ -456,48 +518,17 @@ pub fn spawn(sh: Arc<Shared>) {
                 return;
             }
         };
-        let tck = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
-        let mut prev_t = read_cpu_ticks().unwrap_or(0);
-        let mut prev = std::time::Instant::now();
-        let mut was_paused = sh.paused.load(Relaxed);
-        let mut since_stats = 0u32;
         loop {
-            std::thread::sleep(Duration::from_millis(250));
+            // paused: sleep until unparked (resume) or the update check is due
+            let wait = if sh.paused.load(Relaxed) { Duration::from_secs(3600) } else { REFRESH };
+            std::thread::park_timeout(wait);
             if handle.is_closed() {
                 return;
             }
-            let p = sh.paused.load(Relaxed);
-            since_stats += 1;
-            let changed = p != was_paused;
-            was_paused = p;
-            if !changed && since_stats < 12 {
-                continue; // stats every ~3 s, immediately on pause toggle
-            }
-            since_stats = 0;
-            let now = std::time::Instant::now();
-            let t = read_cpu_ticks().unwrap_or(prev_t);
-            let secs = now.duration_since(prev).as_secs_f64().max(0.001);
-            let cpu = (t.saturating_sub(prev_t)) as f64 / tck / secs * 100.0;
-            prev_t = t;
-            prev = now;
-            let fps = if p {
-                "paused".to_string()
-            } else {
-                let v = sh.screen_fps.lock().map(|v| v.clone()).unwrap_or_default();
-                if v.is_empty() { "?".into() } else { v.iter().map(|f| format!("{f:.0}")).collect::<Vec<_>>().join("/") }
-            };
-            let stats = format!("DynB v{} · CPU {cpu:.1}% of a core · RAM {} MB · drawn fps {fps}", env!("CARGO_PKG_VERSION"), read_rss_mb().unwrap_or(0));
             maybe_check_updates(&checking);
-            let (installed, usage, last_bench, ahead) = (installed_presets(), read_usage(), read_last_bench(), { let u = read_update_cache(); (u.1, u.2) });
-            let auto = get_setting("UPDATE").as_deref() != Some("off");
-            handle.update(|t: &mut DynbTray| {
-                t.stats = stats;
-                t.installed = installed;
-                t.usage = usage;
-                t.last_bench = last_bench;
-                t.update_ahead = ahead;
-                t.auto_check = auto;
-            });
+            handle.update(|t: &mut DynbTray| t.refresh());
         }
-    });
+    })
+    .thread()
+    .clone()
 }
