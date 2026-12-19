@@ -35,6 +35,10 @@ use smithay_client_toolkit::{
             Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
             LayerSurfaceConfigure,
         },
+        xdg::{
+            window::{Window, WindowConfigure, WindowDecorations, WindowHandler},
+            XdgShell,
+        },
         WaylandSurface,
     },
 };
@@ -126,9 +130,24 @@ struct Gl {
     context: egl::Context,
 }
 
+/// What a scene is shown on: an output's background layer, or a plain window (`--window`).
+enum Surf {
+    Layer(LayerSurface),
+    Window(Window),
+}
+impl Surf {
+    fn wl_surface(&self) -> &wl_surface::WlSurface {
+        match self {
+            Surf::Layer(l) => l.wl_surface(),
+            Surf::Window(w) => w.wl_surface(),
+        }
+    }
+}
+
 struct Screen {
-    output: wl_output::WlOutput,
-    layer: LayerSurface,
+    /// None for a window
+    output: Option<wl_output::WlOutput>,
+    layer: Surf,
     w: u32,
     h: u32,
     scale: i32,
@@ -194,12 +213,14 @@ pub struct Config {
     pub fps: f32,
     pub speed: f32,
     pub off: Vec<String>,
+    /// show in a normal window instead of on the desktop (no tray, no state files)
+    pub window: bool,
     /// offscreen render: (png path, seconds, width, height, saved size)
     pub shot: Option<(String, f32, u32, u32, (u32, u32))>,
 }
 
 fn parse_args() -> Config {
-    let mut c = Config { preset: "morning_city".into(), fps: 30.0, speed: 1.0, off: vec![], shot: None };
+    let mut c = Config { preset: "morning_city".into(), fps: 30.0, speed: 1.0, off: vec![], window: false, shot: None };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -211,6 +232,7 @@ fn parse_args() -> Config {
             "--preset" => c.preset = it.next().unwrap_or(c.preset),
             "--fps" => c.fps = it.next().and_then(|v| v.parse().ok()).unwrap_or(c.fps),
             "--speed" => c.speed = it.next().and_then(|v| v.parse().ok()).unwrap_or(c.speed),
+            "--window" => c.window = true,
             "--off" => {
                 c.off = it.next().unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect()
             }
@@ -232,7 +254,10 @@ fn parse_args() -> Config {
                 }
                 c.shot = Some((path, secs, w, h, save));
             }
-            _ => eprintln!("dynb: unknown arg {a}"),
+            _ => {
+                eprintln!("dynb: unknown arg {a}");
+                std::process::exit(2);
+            }
         }
     }
     c.fps = c.fps.clamp(30.0, 240.0);
@@ -263,7 +288,7 @@ fn init_gl(conn: &Connection) -> Gl {
 
 impl App {
     fn add_output(&mut self, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
-        if self.screens.iter().any(|s| s.output == output) {
+        if self.cfg.window || self.screens.iter().any(|s| s.output.as_ref() == Some(&output)) {
             return;
         }
         let surface = self.compositor.create_surface(qh);
@@ -278,7 +303,19 @@ impl App {
         layer.set_size(0, 0);
         layer.commit();
         self.screens.push(Screen {
-            output, layer, w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
+            output: Some(output), layer: Surf::Layer(layer), w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
+            wl_egl: None, egl_surface: None, size: (0, 0), frames: 0,
+        });
+    }
+
+    fn add_window(&mut self, qh: &QueueHandle<Self>, shell: &XdgShell) {
+        let surface = self.compositor.create_surface(qh);
+        let win = shell.create_window(surface, WindowDecorations::None, qh);
+        win.set_title(format!("DynB {}", self.cfg.preset));
+        win.set_app_id(format!("dynb-{}", self.cfg.preset));
+        win.commit();
+        self.screens.push(Screen {
+            output: None, layer: Surf::Window(win), w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
             wl_egl: None, egl_surface: None, size: (0, 0), frames: 0,
         });
     }
@@ -320,7 +357,9 @@ impl App {
                 let g = report::gl_strings(&gl.egl);
                 eprintln!("GPU {} | {}", g.0, g.1);
                 self.gpu = Some(g);
-                report::write_info(&self.cfg, self.gpu.as_ref());
+                if !self.cfg.window {
+                    report::write_info(&self.cfg, self.gpu.as_ref());
+                }
             }
         }
         let (old, new) = (s.size, (bw as u32, bh as u32));
@@ -443,7 +482,7 @@ impl App {
         let names: Vec<String> = self
             .screens
             .iter()
-            .map(|s| self.output_state.info(&s.output).and_then(|i| i.name).unwrap_or_else(|| "?".into()))
+            .map(|s| s.output.as_ref().and_then(|o| self.output_state.info(o)).and_then(|i| i.name).unwrap_or_else(|| "?".into()))
             .collect();
         out += &format!("outputs {}\n", names.join("/"));
         let d = format!("{}/dynb", std::env::var("XDG_RUNTIME_DIR").unwrap_or("/tmp".into()));
@@ -488,7 +527,7 @@ impl OutputHandler for App {
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
-        if let Some(i) = self.screens.iter().position(|s| s.output == output) {
+        if let Some(i) = self.screens.iter().position(|s| s.output.as_ref() == Some(&output)) {
             self.drop_screen(i);
         }
     }
@@ -496,7 +535,7 @@ impl OutputHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        if let Some(i) = self.screens.iter().position(|s| &s.layer == layer) {
+        if let Some(i) = self.screens.iter().position(|s| matches!(&s.layer, Surf::Layer(l) if l == layer)) {
             self.drop_screen(i);
         }
         if self.screens.is_empty() {
@@ -504,13 +543,27 @@ impl LayerShellHandler for App {
         }
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, cfg: LayerSurfaceConfigure, _: u32) {
-        let Some(i) = self.screens.iter().position(|s| &s.layer == layer) else { return };
+        let Some(i) = self.screens.iter().position(|s| matches!(&s.layer, Surf::Layer(l) if l == layer)) else { return };
         let s = &mut self.screens[i];
         s.w = cfg.new_size.0.max(1);
         s.h = cfg.new_size.1.max(1);
         s.configured = true;
         s.frame_ok = true;
         self.ensure_gl(i);
+    }
+}
+
+impl WindowHandler for App {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window) {
+        self.exit = true;
+    }
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window, cfg: WindowConfigure, _: u32) {
+        let Some(s) = self.screens.first_mut() else { return };
+        s.w = cfg.new_size.0.map_or(960, |v| v.get());
+        s.h = cfg.new_size.1.map_or(540, |v| v.get());
+        s.configured = true;
+        s.frame_ok = true;
+        self.ensure_gl(0);
     }
 }
 
@@ -759,6 +812,10 @@ fn main() {
     for o in outs {
         app.add_output(&qh, o);
     }
+    if cfg.window {
+        let shell = XdgShell::bind(&globals, &qh).expect("xdg shell");
+        app.add_window(&qh, &shell);
+    }
 
     let sh = Arc::new(tray::Shared {
         paused: AtomicBool::new(false),
@@ -775,9 +832,11 @@ fn main() {
     unsafe {
         libc::signal(libc::SIGUSR1, on_usr1 as extern "C" fn(libc::c_int) as libc::sighandler_t);
     }
-    write_state(false);
-    report::write_info(&cfg, None);
-    let tray_thread = tray::spawn(sh.clone());
+    if !cfg.window {
+        write_state(false);
+        report::write_info(&cfg, None);
+    }
+    let tray_thread = (!cfg.window).then(|| tray::spawn(sh.clone()));
 
     let mut cur_fps = sh.fps.load(Relaxed).max(1);
     let mut period = Duration::from_secs_f32(1.0 / cur_fps as f32);
@@ -796,8 +855,10 @@ fn main() {
         let want = sh.paused.load(Relaxed);
         if want != paused {
             paused = want;
-            write_state(paused);
-            tray_thread.unpark(); // icon + stats now
+            if let Some(t) = &tray_thread {
+                write_state(paused);
+                t.unpark(); // icon + stats now
+            }
             next = Instant::now();
             pub_t = Instant::now();
             for s in app.screens.iter_mut() {
@@ -862,7 +923,9 @@ fn main() {
                 s.frames = 0;
                 f
             }).collect();
-            app.write_usage(&fps);
+            if !cfg.window {
+                app.write_usage(&fps);
+            }
             // give freed startup memory (shader compiles, cache painting) back to the OS
             if trims < 2 {
                 trims += 1;
