@@ -111,7 +111,7 @@ fn set_setting(key: &str, val: &str) {
 
 fn installed() -> Vec<String> {
     let mut v = vec![DEFAULT_PRESET.to_string()];
-    for p in get_setting("PRESETS").unwrap_or_default().split(',') {
+    for p in get_setting("PRESETS").unwrap_or_default().trim_matches(|c| c == '"' || c == '\'').split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()) {
         let p = p.trim();
         if !p.is_empty() && !v.iter().any(|x| x == p) {
             v.push(p.to_string());

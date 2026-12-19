@@ -45,7 +45,12 @@ pub fn get_setting(key: &str) -> Option<String> {
 /// catalogue `backgrounds/index.json`). Default first.
 pub fn installed_presets() -> Vec<(String, String)> {
     let installed = get_setting("PRESETS").unwrap_or_default();
-    let installed: Vec<&str> = installed.split(',').map(|p| p.trim()).collect();
+    let cur = get_setting("PRESET").unwrap_or_default();
+    let cur = cur.trim_matches(|c| c == '"' || c == '\'');
+    // tolerate quotes and space- or comma-separated lists
+    let mut installed: Vec<&str> =
+        installed.trim_matches(|c| c == '"' || c == '\'').split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()).collect();
+    installed.push(cur);
     let index = std::fs::read_to_string(repo_dir().join("backgrounds/index.json")).unwrap_or_default();
     let mut v = vec![];
     for &(id, name, _) in crate::backgrounds::ALL {
