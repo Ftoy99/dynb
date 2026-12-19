@@ -4,6 +4,10 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- Opal background: pastel liquid marble with drifting specks, drawn by a GPU shader. The lightest one.
+- Engine: backgrounds can draw with their own GLES 3 shaders (`Part::backdrop`, `api::gl`).
+
 ### Security
 - Updates are installed only if the release tag is signed with the DynB release key. Needs `ssh-keygen` (openssh). `ctl.sh verify TAG` checks a tag by hand.
 - Store: the version text of a background can no longer put the cached preview outside the cache folder.

@@ -42,6 +42,10 @@ Pull requests with new backgrounds are welcome. Checklist:
 
 - `Part`: `resize(&mut self, env)` (also once at start), `step(&mut self, env, dt)`,
   `draw(&mut self, c: &mut Cv, env)`. Draw order = list order in `world()`.
+- `Part::backdrop(&mut self, gl, env) -> bool` (optional, first part only): cover the
+  screen with your own GLES 3 shader instead of the frame clear. Cheapest way for
+  full-screen effects: the CPU sends a few uniforms, nothing else. Helpers in
+  `api::gl` (`program`, `Target`); example: `backgrounds/opal`.
 - `World::new(cfg, w, h, parts)`, parts = `Vec<(&'static str, Box<dyn Part>)>` (`Parts`).
   Names show in the benchmark and work with `--off name`. `.clear_color(c)` sets the
   frame clear colour.

@@ -374,7 +374,7 @@ impl App {
             };
             let src = ready[k0].egl_surface.unwrap();
             canvas.set_size(size.0, size.1, 1.0);
-            g.world.draw(canvas);
+            g.world.draw(canvas, glc);
             let t = Instant::now();
             canvas.flush();
             self.u_flush += t.elapsed().as_secs_f64();
@@ -592,7 +592,7 @@ fn shot(cfg: &Config) {
             egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
             canvas.set_size(w, h, 1.0);
         }
-        world.draw(&mut canvas);
+        world.draw(&mut canvas, &glc);
         let tf = Instant::now();
         canvas.flush();
         flush_s += tf.elapsed().as_secs_f64();
@@ -639,7 +639,7 @@ fn shot(cfg: &Config) {
         for _ in 0..m {
             world.step(dt * cfg.speed);
             let mut last = glprof::snap();
-            world.draw_with(&mut canvas, &mut |c, i| {
+            world.draw_with(&mut canvas, &glc, &mut |c, i| {
                 let t = Instant::now();
                 c.flush();
                 fl[i] += t.elapsed().as_secs_f64();
@@ -696,7 +696,7 @@ fn shot(cfg: &Config) {
             for _ in 0..every.max(1) {
                 world.step(dt * cfg.speed);
             }
-            world.draw(&mut canvas);
+            world.draw(&mut canvas, &glc);
             canvas.flush();
             let img = canvas.screenshot().expect("screenshot");
             let (buf, iw, ih) = img.into_contiguous_buf();

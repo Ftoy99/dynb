@@ -2,6 +2,7 @@
 //! builds a `World` from a list of `Part`s; the engine steps and draws it.
 //! Cheat-sheet: `backgrounds/README.md`.
 
+pub mod gl;
 pub mod kit;
 pub mod util;
 
@@ -31,6 +32,13 @@ pub trait Part {
     fn resize(&mut self, _env: &Env) {}
     fn step(&mut self, env: &mut Env, dt: f32);
     fn draw(&mut self, c: &mut Cv, env: &Env);
+    /// Shader backgrounds: cover the whole screen with raw GL and return true. Only the
+    /// first part is asked; it replaces the frame clear, everything else draws on top.
+    /// Called with the screen framebuffer, full viewport, no scissor and blending off;
+    /// leave the screen framebuffer bound.
+    fn backdrop(&mut self, _g: &gl::Context, _env: &Env) -> bool {
+        false
+    }
 }
 
 /// Named part list, in draw order (first = back).
@@ -130,13 +138,37 @@ impl World {
             p.step(&mut self.env, dt);
         }
     }
-    pub fn draw(&mut self, c: &mut Cv) {
-        self.draw_with(c, &mut |_, _| {});
+    pub fn draw(&mut self, c: &mut Cv, g: &gl::Context) {
+        self.draw_with(c, g, &mut |_, _| {});
+    }
+    fn draw_backdrop(&mut self, g: &gl::Context) -> bool {
+        use gl::HasContext;
+        let Some((_, p)) = self.parts.first_mut() else { return false };
+        unsafe {
+            g.bind_framebuffer(glow::FRAMEBUFFER, None);
+            g.viewport(0, 0, self.env.w as i32, self.env.h as i32);
+            g.disable(glow::SCISSOR_TEST);
+            g.disable(glow::BLEND);
+            let drew = p.backdrop(g, &self.env);
+            if drew {
+                // clear_rect would have done this; femtovg's path fills need it
+                g.stencil_mask(0xff);
+                g.clear_stencil(0);
+                g.clear(glow::STENCIL_BUFFER_BIT);
+            }
+            drew
+        }
     }
     /// `draw`, calling `after(canvas, part index)` once each part is drawn (profiling)
-    pub fn draw_with(&mut self, c: &mut Cv, after: &mut dyn FnMut(&mut Cv, usize)) {
+    pub fn draw_with(&mut self, c: &mut Cv, g: &gl::Context, after: &mut dyn FnMut(&mut Cv, usize)) {
         let (w, h) = (c.width(), c.height());
-        c.clear_rect(0, 0, w, h, self.clear);
+        let t0 = std::time::Instant::now();
+        if !self.draw_backdrop(g) {
+            c.clear_rect(0, 0, w, h, self.clear);
+        }
+        if let Some(p) = self.prof.first_mut() {
+            *p += t0.elapsed().as_secs_f64();
+        }
         for (i, (_, p)) in self.parts.iter_mut().enumerate() {
             let t0 = std::time::Instant::now();
             c.save();
