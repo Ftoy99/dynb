@@ -303,6 +303,7 @@ struct Store {
     installed: Vec<String>,
     current: String,
     auto_check: bool,
+    auto_install: bool,
     same: bool,
     update: Update,
     usage: Rows,
@@ -346,6 +347,7 @@ impl Store {
             installed: installed(),
             current: get_setting("PRESET").unwrap_or_else(|| DEFAULT_PRESET.into()),
             auto_check: get_setting("UPDATE").as_deref() != Some("off"),
+            auto_install: get_setting("UPDATE").as_deref() == Some("auto"),
             same: get_setting("MONITORS").as_deref() == Some("same"),
             monitors_job: Arc::new(Mutex::new(Job::Idle)),
             update: read_update(),
@@ -439,7 +441,7 @@ impl Store {
                         {
                             self.pkg(ui.ctx(), "install", p);
                         }
-                        if is_inst && !is_default && !p.local && ui.button("Remove").clicked() {
+                        if is_inst && !is_default && !p.local && !is_system() && ui.button("Remove").clicked() {
                             self.pkg(ui.ctx(), "remove", p);
                         }
                         if is_inst && !is_cur && accent_button(ui, "Use", PINK).clicked() {
@@ -456,7 +458,12 @@ impl Store {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Engine").strong().color(CYAN));
                 if ui.checkbox(&mut self.auto_check, "Auto-check for new releases").changed() {
+                    self.auto_install = false;
                     set_setting("UPDATE", if self.auto_check { "engine" } else { "off" });
+                }
+                let on = self.auto_check && self_updates();
+                if ui.add_enabled(on, egui::Checkbox::new(&mut self.auto_install, "Install updates automatically")).changed() {
+                    set_setting("UPDATE", if self.auto_install { "auto" } else { "engine" });
                 }
                 let mut each = !self.same;
                 if ui.checkbox(&mut each, "Different scene on each monitor").on_hover_text("off: one scene for all monitors, less CPU and memory").changed() {

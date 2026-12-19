@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # dynb control for Hyprland (CLI; the tray icon lives in the app itself).
 # Settings: ~/.config/dynb/settings (PRESET, FPS, SPEED, MONITORS=different|same, PRESETS=installed ids,
-# UPDATE=engine|off, CHANNEL=release|main, SPARSE=off to keep a full clone); run.sh reads them.
+# UPDATE=engine|auto|off (check | check and install | neither), CHANNEL=release|main, SPARSE=off to keep a full clone); run.sh reads them.
 # Updates follow GitHub releases (tags vX.Y.Z); CHANNEL=main follows the main branch (dev machines).
 usage="usage: ctl.sh <command>
   wallpaper:   start | stop | restart | pause | resume | fps N | use ID
@@ -85,10 +85,11 @@ valid_id() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "bad id \"$1\" (letters, digi
 is_sparse() { [ "$(git -C "$repo" config --bool core.sparseCheckout 2>/dev/null)" = true ]; }
 tracked() { git -C "$repo" cat-file -e "${2:-HEAD}:backgrounds/$1/manifest.json" 2>/dev/null; } # ID [COMMIT]
 present() { [ -f "$bgdir/$1/manifest.json" ] && { system || [ -f "$bgdir/$1/src/mod.rs" ]; }; }
-# package install (AUR) or release tarball: marked by .system, every background built in,
-# no sources to rebuild from
+# release tarball or distro package: marked by .system, every background built in,
+# no sources to rebuild from. Only the tarball has VERSION: it updates itself.
 system() { [ -f "$repo/.system" ]; }
-pkg_only() { system && { note "This DynB has all backgrounds built in and does not update itself. Update it the way you installed it: rebuild the package, or download the new release." >&2; exit 1; }; return 0; }
+prebuilt() { system && [ -f "$repo/VERSION" ]; }
+pkg_only() { system && { note "This DynB has all backgrounds built in: nothing to install or remove here, and a distro package is updated by its package manager." >&2; exit 1; }; return 0; }
 installed_ids() {
   if system; then ls "$bgdir" | while read -r d; do [ -f "$bgdir/$d/manifest.json" ] && echo "$d"; done; return; fi
   printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } | awk 'NF && !s[$0]++'
@@ -105,9 +106,14 @@ full() {
 }
 
 install_bg() {
-  pkg_only
   local id="$1"
   valid_id "$id"
+  if prebuilt; then
+    present "$id" || update || exit 1
+    present "$id" || die "no background \"$id\" in the latest DynB"
+    echo "$id is built in"; return 0
+  fi
+  pkg_only
   if present "$id" && ! tracked "$id"; then echo "$id is a local folder, already built in"; return 0; fi
   if ! tracked "$id"; then
     # newer than this version: update first, then go on with the new ctl.sh
@@ -206,11 +212,14 @@ EOF
 
 # ---- engine updates ----
 API="https://api.github.com/repos/Ftoy99/dynb/releases/latest"
+DOWNLOADS="https://github.com/Ftoy99/dynb/releases/download"
 # version of the sources here (on main: the next release)
 source_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$engine/Cargo.toml" 2>/dev/null | head -1; }
 # X.Y.Z: release tag checked out, else the built binary, else Cargo.toml
 local_version() {
-  local v; v=$(git -C "$repo" describe --tags --abbrev=0 2>/dev/null)
+  local v
+  if prebuilt; then v=$(cat "$repo/VERSION"); echo "${v#v}"; return; fi
+  v=$(git -C "$repo" describe --tags --abbrev=0 2>/dev/null)
   [ -z "$v" ] && [ -x "$bin" ] && v=$("$bin" --version 2>/dev/null | awk '{print $2}')
   [ -z "$v" ] && v=$(source_version)
   echo "${v#v}"
@@ -218,6 +227,13 @@ local_version() {
 # Public key(s) that sign release tags, one per line. The private key is not on GitHub, so a
 # taken-over account cannot push an update that installed copies accept.
 RELEASE_KEYS="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIbYK5YOELZhhY7FHU/8x8rd5l+OLv1H3U96++rydh+N"
+# signed NAMESPACE SIG < CONTENT: is it signed with a release key?
+signed() {
+  local k rc; k=$(mktemp) || return 1
+  printf '%s\n' "$RELEASE_KEYS" | sed "s/^/dynb-release namespaces=\"$1\" /" > "$k"
+  ssh-keygen -Y verify -f "$k" -I dynb-release -n "$1" -s "$2" >/dev/null 2>&1; rc=$?
+  rm -f "$k"; return $rc
+}
 # verify_tag TAG: check the signature of a local tag, print the commit it signs.
 # Fails on lightweight, unsigned, wrong-key or renamed tags.
 verify_tag() (
@@ -226,9 +242,7 @@ verify_tag() (
   git -C "$repo" cat-file tag "refs/tags/$1" > "$d/raw" 2>/dev/null || { echo "$1 is not a signed tag" >&2; exit 1; }
   awk -v p="$d/payload" -v s="$d/sig" '/^-----BEGIN SSH SIGNATURE-----$/{on=1} {print > (on ? s : p)}' "$d/raw"
   [ -s "$d/sig" ] && [ -s "$d/payload" ] || { echo "$1 is not signed" >&2; exit 1; }
-  printf '%s\n' "$RELEASE_KEYS" | sed 's/^/dynb-release namespaces="git" /' > "$d/keys"
-  ssh-keygen -Y verify -f "$d/keys" -I dynb-release -n git -s "$d/sig" < "$d/payload" >/dev/null 2>&1 \
-    || { echo "$1 is not signed with the DynB release key" >&2; exit 1; }
+  signed git "$d/sig" < "$d/payload" || { echo "$1 is not signed with the DynB release key" >&2; exit 1; }
   # the signed name must match too: an old signed tag cannot be republished as a newer version
   awk -v t="$1" '/^$/{exit} $1=="object"{o=$2} $1=="type"{y=$2} $1=="tag"{n=$2}
     END{ if(y!="commit" || n!=t || o=="") exit 1; print o }' "$d/payload" \
@@ -258,7 +272,9 @@ check() {
   fi
   latest_tag > "$rt/tag"; tag=$(cat "$rt/tag")
   HTTP=$(cat "$rt/tag.http" 2>/dev/null)
-  if [ -n "$tag" ] && newer "${tag#v}" "$cur"; then ahead=1; msg="update available: $tag (you have v$cur)"
+  if [ -n "$tag" ] && newer "${tag#v}" "$cur" && prebuilt && ! curl -fsSL --max-time 10 -o /dev/null "$DOWNLOADS/$tag/$(tarball "$tag").sig" 2>/dev/null; then
+    msg="$tag is out, its signed download is not ready yet"
+  elif [ -n "$tag" ] && newer "${tag#v}" "$cur"; then ahead=1; msg="update available: $tag (you have v$cur)"
   elif [ -n "$tag" ]; then msg="up to date (v$cur)"
   elif [ "$HTTP" = 404 ]; then msg="no release"
   else msg="check failed (offline?)"; fi
@@ -289,7 +305,43 @@ pull_source() {
   git -C "$repo" checkout -q --detach "$commit" || { note "Update failed (local changes?)" >&2; return 1; }
   write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
 }
+tarball() { echo "dynb-$1-linux-$(uname -m).tar.gz"; }
+# Release tarball install: download the next one, check its signature and that it runs here,
+# then put its files over this copy. Until that last step nothing is changed.
+# Returns 0 updated, 1 failed, 2 nothing newer.
+update_prebuilt() (
+  cur=$(local_version); tag=$(latest_tag)
+  fail() { note "Update failed: $1. Nothing was changed." >&2; exit 1; }
+  [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || fail "no release found (offline?)"
+  newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; exit 2; }
+  command -v ssh-keygen >/dev/null || fail "ssh-keygen not found, install openssh"
+  # next to the files it replaces, so they can be linked into place
+  tmp=$(mktemp -d "$repo/.update.XXXXXX") || fail "cannot write to $repo"
+  trap 'rm -rf "$tmp"' EXIT
+  echo "downloading $tag..."
+  curl -fsSL --max-time 30 -o "$tmp/sig" "$DOWNLOADS/$tag/$(tarball "$tag").sig" || fail "$tag has no signed download yet"
+  curl -fsSL --max-time 900 -o "$tmp/tar" "$DOWNLOADS/$tag/$(tarball "$tag")" || fail "the download stopped"
+  signed dynb-release "$tmp/sig" < "$tmp/tar" || fail "$tag is not signed with the DynB release key"
+  tar -xzf "$tmp/tar" --no-same-owner -C "$tmp" || fail "cannot unpack $tag"
+  new="$tmp/dynb"
+  # an old signed file cannot be passed off as a newer version
+  [ "$(cat "$new/VERSION")" = "$tag" ] || fail "the download is not $tag"
+  [ "$("$new/engine/target/release/dynb" --version 2>/dev/null)" = "dynb ${tag#v}" ] || fail "$tag does not run on this system"
+  # VERSION last: an interrupted copy is seen as the old version and done again
+  rm "$new/VERSION"
+  cp -al --remove-destination "$new/." "$repo/" 2>/dev/null || cp -a --remove-destination "$new/." "$repo/" \
+    || { note "Update failed while copying (disk full?). Run the update again." >&2; exit 1; }
+  echo "$tag" > "$repo/VERSION"
+  write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
+)
 update() {
+  if prebuilt; then
+    update_prebuilt
+    case $? in 1) return 1 ;; 2) return 0 ;; esac
+    note "DynB updated to v$(local_version)"
+    restart_if_running
+    return 0
+  fi
   pkg_only
   pull_source
   case $? in 1) return 1 ;; 2) [ "$CHANNEL" = main ] || return 0 ;; esac

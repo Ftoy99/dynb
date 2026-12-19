@@ -26,11 +26,20 @@ To change the key, add the new public key as a second line in `RELEASE_KEYS`, sh
    ```
 5. `.github/workflows/release.yml` runs on the tag: checks the tag signature and that the tag matches the Cargo versions, builds, packages `dynb-vX.Y.Z-linux-x86_64.tar.gz` and publishes the GitHub Release with the notes from that CHANGELOG section.
 
+6. Sign the tarball. Prebuilt installs are not offered the release until its `.sig` is there:
+   ```sh
+   f=dynb-vX.Y.Z-linux-x86_64.tar.gz
+   curl -fLO https://github.com/Ftoy99/dynb/releases/download/vX.Y.Z/$f
+   ssh-keygen -Y sign -n dynb-release -f ~/.ssh/dynb_release_signing $f
+   gh release upload vX.Y.Z $f.sig    # or attach it on the release page
+   ```
+
 A tag with a suffix (`v1.1.0-rc.1`) is published as a prerelease; installed apps ignore it.
 
 ## How the in-app update check works
 
 - The tray (at most every 6 h, when "Auto-check for updates" is on) and the store's "Check now" run `ctl.sh check`, which calls `https://api.github.com/repos/Ftoy99/dynb/releases/latest`. That endpoint returns only the newest published, non-draft, non-prerelease release.
 - If its `tag_name` is newer than the installed tag (`git describe --tags`), the tray shows "Update available (vX.Y.Z)".
-- `ctl.sh update` fetches that tag, verifies its signature (refuses and changes nothing if it is bad), checks it out, rebuilds in `engine/` and restarts. It never pulls `main`. Installed backgrounds and `~/.config/dynb/settings` are kept.
+- `ctl.sh update` fetches that tag, verifies its signature (refuses and changes nothing if it is bad), checks it out, rebuilds in `engine/` and restarts. It never pulls `main`. A prebuilt install (has `.system` and `VERSION`) downloads the tarball and its `.sig` instead, and keeps the old files unless the signature, the version and a test run are good. Installed backgrounds and `~/.config/dynb/settings` are kept.
+- With "Install updates automatically" (`UPDATE=auto`) the tray runs `ctl.sh update` by itself after such a check.
 - So nothing reaches users until a tag is pushed and the Release is published.

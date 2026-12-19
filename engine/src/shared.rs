@@ -75,6 +75,11 @@ pub fn is_system() -> bool {
     repo_dir().join(".system").exists()
 }
 
+/// Can `ctl.sh update` update this copy? Sources and the release tarball (has VERSION), not a package.
+pub fn self_updates() -> bool {
+    !is_system() || repo_dir().join("VERSION").exists()
+}
+
 /// Last update check, written by `ctl.sh check` and `update`.
 #[derive(Default)]
 pub struct Update {

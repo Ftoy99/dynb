@@ -75,7 +75,7 @@ or, with a Lua config:
 hl.exec_once(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
 ```
 
-Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/releases/latest) as `dynb-vX.Y.Z-linux-x86_64.tar.gz`. `tar -xzf dynb-vX.Y.Z-linux-x86_64.tar.gz -C ~` gives `~/dynb` with the same layout as the repo, ready to run (no Rust needed). All backgrounds are built in. It does not update itself: download the next release. The source install above updates itself and gets new backgrounds from the store.
+Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/releases/latest) as `dynb-vX.Y.Z-linux-x86_64.tar.gz`. `tar -xzf dynb-vX.Y.Z-linux-x86_64.tar.gz -C ~` gives `~/dynb` with the same layout as the repo, ready to run (no Rust needed). All backgrounds are built in. It updates itself like the source install, by downloading the next signed release instead of building it. (v1.0.0 cannot: download once by hand.)
 
 ### Installation prompt with AI assistant
 
@@ -122,6 +122,7 @@ Right-click the tray icon:
 | Store… | Opens the store window |
 | Restart / Quit | Restart or stop the wallpaper |
 | Auto-check for updates | Checks for a new release at most every 6 h |
+| Install updates automatically | Off by default. On: a new release found by the check is installed and the wallpaper restarts; while paused it waits |
 
 The store (`dynb-store`) is its own small process, so it adds nothing to the wallpaper's memory. It lists the backgrounds on GitHub with previews and lets you Install, Use or Remove them. Each one says which DynB version it needs; if yours is older, Install updates DynB first. Koi Pond is the default and cannot be removed. It also shows live usage and the last benchmark.
 
@@ -140,7 +141,7 @@ Settings live in `~/.config/dynb/settings`.
 
 ## Updates
 
-DynB updates only from official releases, never from `main`. The tray (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it verifies that the tag is signed with the DynB release key, checks it out, rebuilds and restarts. A tag with a bad signature is refused. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
+DynB updates only from official releases, never from `main`. The tray (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it verifies that the tag is signed with the DynB release key, checks it out, rebuilds and restarts. A prebuilt install downloads the new tarball instead, checks its signature and that it runs on your system, then replaces its files: no Rust needed. Anything with a bad signature is refused. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
 
 Versions are `X.Y.Z`:
 

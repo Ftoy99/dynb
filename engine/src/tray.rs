@@ -163,6 +163,7 @@ struct DynbTray {
     last_bench: String,
     update: Update,
     auto_check: bool,
+    auto_install: bool,
     same: bool,
 }
 
@@ -201,6 +202,7 @@ impl DynbTray {
         self.last_bench = read_last_bench();
         self.update = read_update();
         self.auto_check = get_setting("UPDATE").as_deref() != Some("off");
+        self.auto_install = get_setting("UPDATE").as_deref() == Some("auto");
         self.same = get_setting("MONITORS").as_deref() == Some("same");
     }
 }
@@ -338,7 +340,19 @@ impl ksni::Tray for DynbTray {
                 checked: self.auto_check,
                 activate: Box::new(|t: &mut Self| {
                     t.auto_check = !t.auto_check;
+                    t.auto_install = false;
                     set_setting("UPDATE", if t.auto_check { "engine" } else { "off" });
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "Install updates automatically".into(),
+                enabled: self.auto_check && self_updates(),
+                checked: self.auto_install,
+                activate: Box::new(|t: &mut Self| {
+                    t.auto_install = !t.auto_install;
+                    set_setting("UPDATE", if t.auto_install { "auto" } else { "engine" });
                 }),
                 ..Default::default()
             }
@@ -354,7 +368,7 @@ impl ksni::Tray for DynbTray {
             .into(),
         ];
         if self.update.ahead > 0 {
-            let at = items.len() - 2;
+            let at = items.len() - 3;
             items.insert(
                 at,
                 StandardItem {
@@ -394,8 +408,10 @@ fn launch_store() {
     }
 }
 
-/// Engine update check (git fetch via ctl.sh) when auto-check is on and the last one is >= 6 h old.
-fn maybe_check_updates(checking: &Arc<AtomicBool>) {
+/// Update check (ctl.sh) when auto-check is on and the last one is >= 6 h old. With
+/// `UPDATE=auto` a new release is then installed, unless paused (the restart would resume).
+/// Only releases: main is not signed.
+fn maybe_check_updates(checking: &Arc<AtomicBool>, sh: &Arc<Shared>) {
     if get_setting("UPDATE").as_deref() == Some("off") || checking.load(Relaxed) {
         return;
     }
@@ -403,10 +419,14 @@ fn maybe_check_updates(checking: &Arc<AtomicBool>) {
         return;
     }
     checking.store(true, Relaxed);
-    let c = checking.clone();
+    let (c, sh) = (checking.clone(), sh.clone());
     std::thread::spawn(move || {
         let ctl = repo_dir().join("engine/hyprland/ctl.sh");
         let _ = Command::new(ctl).arg("check").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let u = read_update();
+        if get_setting("UPDATE").as_deref() == Some("auto") && u.ahead > 0 && u.latest != "main" && self_updates() && !sh.paused.load(Relaxed) {
+            ctl_detached("update");
+        }
         c.store(false, Relaxed);
     });
 }
@@ -440,6 +460,7 @@ pub fn spawn(sh: Arc<Shared>) -> std::thread::Thread {
             last_bench: read_last_bench(),
             update: read_update(),
             auto_check: get_setting("UPDATE").as_deref() != Some("off"),
+            auto_install: get_setting("UPDATE").as_deref() == Some("auto"),
             same: get_setting("MONITORS").as_deref() == Some("same"),
         };
         let checking = Arc::new(AtomicBool::new(false));
@@ -457,7 +478,7 @@ pub fn spawn(sh: Arc<Shared>) -> std::thread::Thread {
             if handle.is_closed() {
                 return;
             }
-            maybe_check_updates(&checking);
+            maybe_check_updates(&checking, &sh);
             handle.update(|t: &mut DynbTray| t.refresh());
         }
     })
