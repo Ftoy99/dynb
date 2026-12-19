@@ -8,7 +8,7 @@
 use crate::api::util::{bake_radial, blit_baked, fill_circle, hexa, line, Cache, Cv, Rng};
 
 /// Sky turns once per this many seconds around the pole (Polaris), which stays put.
-const TURN: f32 = 40.0 * 60.0;
+const TURN: f32 = 10.0 * 60.0;
 /// pole as screen fractions
 const POLE: (f32, f32) = (0.5, 0.34);
 /// sky rotation for this frame: pivot px, angle
