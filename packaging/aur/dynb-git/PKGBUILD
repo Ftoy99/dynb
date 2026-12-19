@@ -1,7 +1,7 @@
 # Maintainer: Ftoy99 <https://github.com/Ftoy99>
 pkgname=dynb-git
 _pkgname=dynb
-pkgver=1.0.0.r0.g0000000
+pkgver=1.0.0.r0.g12af40b
 pkgrel=1
 pkgdesc="DynB: Dynamic Backgrounds, animated live wallpapers for Hyprland and wlroots compositors"
 arch=('x86_64' 'aarch64')
@@ -14,7 +14,7 @@ optdepends=('wl-clipboard: copy benchmark results'
             'waybar: tray icon host (or any StatusNotifierItem tray)')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
-options=('!lto')
+options=('!lto' '!debug')
 source=("$_pkgname::git+https://github.com/Ftoy99/dynb.git")
 sha256sums=('SKIP')
 
