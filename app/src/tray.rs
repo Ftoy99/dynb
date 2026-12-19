@@ -255,6 +255,14 @@ impl ksni::Tray for DynbTray {
             .into(),
         );
         usage.push(StandardItem { label: format!("last: {}", self.last_bench), enabled: false, ..Default::default() }.into());
+        usage.push(
+            StandardItem {
+                label: "Copy last result".into(),
+                activate: Box::new(|_: &mut Self| ctl_detached("bench-copy")),
+                ..Default::default()
+            }
+            .into(),
+        );
         let mut items: Vec<MenuItem<Self>> = vec![
             StandardItem { label: self.stats.clone(), enabled: false, ..Default::default() }.into(),
             MenuItem::Separator,

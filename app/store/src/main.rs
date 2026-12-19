@@ -452,6 +452,9 @@ impl Store {
                         {
                             ctl_job(vec!["bench".into(), "20".into()], self.bench_job.clone(), ui.ctx().clone());
                         }
+                        if ui.button("Copy result").on_hover_text("copies the last benchmark as a table").clicked() {
+                            let _ = std::process::Command::new(ctl()).arg("bench-copy").spawn();
+                        }
                         if !self.bench_msg.is_empty() {
                             ui.label(RichText::new(&self.bench_msg).size(12.0).color(PINK));
                         }

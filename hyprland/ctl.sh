@@ -130,6 +130,24 @@ bench() {
   command -v notify-send >/dev/null && notify-send "dynb benchmark" "$sum1"
   cat "$out"
 }
+bench_copy() {
+  f="${XDG_RUNTIME_DIR:-/tmp}/dynb/bench.txt"
+  [ -f "$f" ] || { echo "no benchmark yet"; return 1; }
+  out=$(awk '
+    $1=="date"{d=$2" "$3} $1=="secs"{s=$2} $1=="preset"{p=$2} $1=="target_fps"{tf=$2}
+    $1=="cpu"{c=$2} $1=="rss_avg"{ra=$2} $1=="rss_peak"{rp=$2} $1=="fps"{f=$2}
+    $1=="part"{parts=parts sprintf("| %s | %s | %s%% |\n",$2,$3,$4)}
+    $1=="flush"||$1=="step"||$1=="swap"{extra=extra sprintf("| %s | %s | |\n",$1,$2)}
+    $1=="total"{t=$2}
+    END{
+      printf "dynb benchmark %s (%s s, preset %s, target %s fps)\n", d, s, p, tf
+      printf "CPU %s%% of one core, RAM avg %s MB (peak %s MB), drawn fps %s, frame %s ms\n\n", c, ra, rp, f, t
+      printf "| part | ms/frame | share |\n|---|---|---|\n%s%s", parts, extra
+    }' "$f")
+  if command -v wl-copy >/dev/null; then printf '%s\n' "$out" | wl-copy; echo "copied"; else printf '%s\n' "$out"; fi
+  command -v notify-send >/dev/null && notify-send -a dynb "dynb" "Benchmark result copied to clipboard"
+}
+
 case "$1" in
   status)
     s=$(state)
@@ -152,6 +170,7 @@ case "$1" in
   check) check ;;
   update) update ;;
   bench) bench "$2" ;;
+  bench-copy) bench_copy ;;
   menu)
     s=$(state)
     case $s in running) first="󰏤  Pause" ;; paused) first="󰐊  Resume" ;; off) first="󰐊  Start" ;; esac
