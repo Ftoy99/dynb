@@ -87,7 +87,7 @@ present() { [ -f "$bgdir/$1/manifest.json" ] && { system || [ -f "$bgdir/$1/src/
 # package install (AUR etc.): read-only tree marked by .system, every background built in,
 # updates come from the package manager
 system() { [ -f "$repo/.system" ]; }
-pkg_only() { system && { note "DynB is installed by your package manager: all backgrounds are included. Update with it (for example: yay -Syu dynb-git)."; exit 1; }; return 0; }
+pkg_only() { system && { note "DynB is installed by your package manager: all backgrounds are included. Update with it (rebuild the package, or yay -Syu dynb-git once it is on the AUR)."; exit 1; }; return 0; }
 installed_ids() {
   if system; then ls "$bgdir" | while read -r d; do [ -f "$bgdir/$d/manifest.json" ] && echo "$d"; done; return; fi
   printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } | awk 'NF && !s[$0]++'

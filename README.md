@@ -32,14 +32,17 @@ DynB = **Dyn**amic **B**ackgrounds: animated live wallpapers for Hyprland and Wa
 
 ## Install
 
-### Arch Linux (AUR)
+### Arch Linux (package)
+
+`dynb-git` is coming to the AUR. Until then, build the same package locally:
 
 ```sh
-yay -S dynb-git        # or paru -S dynb-git
+git clone https://github.com/Ftoy99/dynb && cd dynb/packaging/aur/dynb-git
+makepkg -si            # builds and installs dynb-git
 dynb &                 # start; add `exec-once = dynb` to your Hyprland config to autostart
 ```
 
-All backgrounds are built in; `dynb-ctl` controls it (`dynb-ctl use space`, `dynb-ctl fps 60`, `dynb-ctl bench`). Updates come from your AUR helper. Package files: [packaging/aur/dynb-git](packaging/aur/dynb-git).
+All backgrounds are built in; `dynb-ctl` controls it (`dynb-ctl use space`, `dynb-ctl fps 60`, `dynb-ctl bench`). Update by rebuilding (`makepkg -si` again), later with your AUR helper. Package files: [packaging/aur/dynb-git](packaging/aur/dynb-git).
 
 ### Manual
 
