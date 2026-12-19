@@ -20,6 +20,9 @@ def limit_kb(path):
         return 1800
     if path.endswith("preview.png"):
         return 190
+    # rendered picture sheets: every version stays in the history, so replace them rarely
+    if re.fullmatch(r"backgrounds/\w+/assets/sheet\d+_(day|night)\.png", path):
+        return 4096
     return 250
 
 

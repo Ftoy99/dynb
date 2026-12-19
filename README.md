@@ -42,6 +42,7 @@ DynB comes with Koi Pond. The others are one click away in the [store](#store).
 |---|---|---|---|
 | <img src="docs/media/koi_pond.webp" width="320"> | **Koi Pond** (default) | A pond at night, seen from above. Koi swim in a school, rise to feed and leap; frogs, lily pads and paper lanterns drift by. Stars mirror in the water, and winter freezes it over. | 0.08 ms |
 | <img src="docs/media/morning_city.gif" width="320"> | **Morning City** | Sunrise over a waterfront city: commuters, cyclists, a train, drones, birds, cherry petals, satellites overhead and now and then a rocket launch. | 0.32 ms |
+| <img src="docs/media/sky_isles.webp" width="320"> | **Sky Isles** | Cartoon islands floating over the clouds: waterfalls, a village, a steampunk mountain, a windmill and sparkling blue trees. Koi, balloons, biplanes and a whale pass by. Day and night. | 0.11 ms |
 | <img src="docs/media/space.webp" width="320"> | **Space** | Night over mountains and a lake: a slowly turning sky, constellations, galaxies, a black hole, meteor showers, aurora and an observatory with a laser guide star. | 0.14 ms |
 | <img src="docs/media/opal.webp" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds that flow into each other under twinkling specks. The lightest one. | 0.01 ms |
 

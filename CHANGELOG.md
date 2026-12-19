@@ -4,6 +4,9 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- Sky Isles background: cartoon islands floating over the clouds, with waterfalls, a village, a steampunk mountain, koi, balloons, biplanes and a whale, by day and night. In the store, works with 1.1.0.
+
 ### Changed
 - Morning City uses about 40% less video memory (2560x1440: 474 to 268 MB) and about 10% fewer CPU instructions per frame, with the same look.
 
