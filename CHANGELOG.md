@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to dynb are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) (`X.Y.Z`).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-19
+
+First release.
+
+### Added
+- Native Rust wallpaper engine for Hyprland and other wlroots compositors: one Wayland layer-shell surface per monitor, GLES rendering, a single process.
+- Morning City, the default background: an early-morning violet, blue and pink alien-world city with commuters, a train, skyways, drones, bird flocks, steam, lamps and petals.
+- Satellite mesh crossing the sky, and periodic rocket launches.
+- Low CPU: FPS cap (30 to 120), and a pause that keeps the tray alive.
+- Tray icon: pause/resume, FPS, background, live usage, benchmark, store, restart, update check.
+- Store window (`dynb-store`, separate process): browse, install, use and remove backgrounds from the catalogue.
+- Per-part usage: live frame cost of each scene part, in the tray and the store.
+- Benchmark: `ctl.sh bench [secs]` measures CPU, RAM and fps; `ctl.sh bench-copy` copies the result as a Markdown table.
+- Background tooling: `ctl.sh new <id>` scaffolds a background, `ctl.sh preview` and `ctl.sh thumb <id>` render it.
+- Release-only updates: the app updates from the latest official GitHub release, never from `main`. `ctl.sh migrate` moves an older checkout to the new layout.
+- Release workflow building a `linux-x86_64` tarball for every `vX.Y.Z` tag.
+
+[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Ftoy99/dynb/releases/tag/v1.0.0

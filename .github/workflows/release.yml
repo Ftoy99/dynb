@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from tag
+        id: ver
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          ver="${tag#v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          # suffix (v1.1.0-rc.1) = prerelease; the in-app updater ignores those
+          case "$ver" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
+
+      - name: Release notes from CHANGELOG
+        run: |
+          ver="${{ steps.ver.outputs.version }}"
+          awk -v v="$ver" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { exit }
+            on { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          [ -s notes.md ] || { echo "::error file=CHANGELOG.md::no section for [$ver]"; exit 1; }
+          cat notes.md
+
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
+            libgl-dev libdbus-1-dev libfontconfig-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Build
+        working-directory: engine
+        run: cargo build --release --locked
+
+      - name: Tag matches Cargo versions
+        working-directory: engine
+        run: |
+          ver="${{ steps.ver.outputs.version }}"
+          cargo metadata --no-deps --format-version 1 --locked | python3 -c '
+          import json, sys
+          ver = sys.argv[1]
+          bad = [f"{p["name"]} {p["version"]}" for p in json.load(sys.stdin)["packages"]
+                 if p["name"] in ("dynb", "dynb-store") and p["version"] != ver]
+          if bad:
+              sys.exit(f"::error::Cargo versions do not match tag {ver}: {bad}")
+          ' "$ver"
+
+      - name: Package
+        id: pkg
+        run: |
+          tag="${{ steps.ver.outputs.tag }}"
+          name="dynb-${tag}-linux-x86_64"
+          root="dist/dynb"
+          # same layout as the repo, so run.sh/ctl.sh find the binaries unchanged
+          mkdir -p "$root/engine/target/release" "$root/backgrounds"
+          install -m755 engine/target/release/dynb engine/target/release/dynb-store "$root/engine/target/release/"
+          cp -r engine/hyprland "$root/engine/"
+          cp -r backgrounds/morning_city "$root/backgrounds/"
+          cp backgrounds/index.json "$root/backgrounds/"
+          [ -f backgrounds/README.md ] && cp backgrounds/README.md "$root/backgrounds/"
+          cp README.md CHANGELOG.md LICENSE AGENTS.md "$root/"
+          echo "$tag" > "$root/VERSION"
+          tar -C dist -czf "$name.tar.gz" dynb
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: dynb ${{ steps.ver.outputs.tag }}
+          body_path: notes.md
+          prerelease: ${{ steps.ver.outputs.prerelease }}
+          files: |
+            ${{ steps.pkg.outputs.name }}.tar.gz
+            ${{ steps.pkg.outputs.name }}.tar.gz.sha256

@@ -1,9 +1,0 @@
-[Unit]
-Description=dynb wallpaper: check GitHub for updates
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=%h/.local/share/dynb/tools/update.sh
-Nice=10

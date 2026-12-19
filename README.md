@@ -1,73 +1,158 @@
+<div align="center">
+
 # dynb
 
-Animated wallpaper for KDE Plasma 6, written in QML. Scenes are presets; the
-first one is "Morning City" (commuters, a train, a plane with a contrail,
-satellites, bird flocks, steam, flickering lamps, cherry petals).
+An animated wallpaper for Hyprland: a living alien-world city at early morning, drawn natively in Rust.
+
+[![Latest release](https://img.shields.io/github/v/release/Ftoy99/dynb?sort=semver&label=release)](https://github.com/Ftoy99/dynb/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/Ftoy99/dynb)](LICENSE)
+[![Platform: Hyprland / Wayland](https://img.shields.io/badge/platform-Hyprland%20%7C%20Wayland-7b5cff)](#requirements)
+[![CI](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml)
+
+![Morning City, the default background](backgrounds/morning_city/preview.png)
+
+[Download](https://github.com/Ftoy99/dynb/releases/latest) ·
+[Install](#install) ·
+[Backgrounds](#backgrounds) ·
+[Changelog](CHANGELOG.md)
+
+</div>
 
 ## Features
-- Several presets, picked in the wallpaper settings
-- Speed multiplier, FPS cap (default 30), petals on/off, pause switch
-- Simulation stops while the wallpaper is hidden
-- Pure QML, no compiled parts
+
+- **Live city simulation.** Morning City, the default background: a violet, blue and pink sunrise over an alien city, with commuters, a train, skyways, drones, bird flocks, steam, lamps and petals, all moving on their own.
+- **Satellite mesh.** A network of satellites crosses the sky and links up overhead.
+- **Rocket launches.** Every so often a rocket lifts off from the edge of the city.
+- **Low CPU.** One Wayland layer-shell process for all monitors, an FPS cap (30 to 120), and a pause that keeps the tray alive.
+- **Tray icon.** Pause, FPS, background, usage, benchmark and updates from the system tray.
+- **Store.** A small separate window to browse, install, switch and remove backgrounds.
+- **Per-part usage.** See what each part of the scene costs per frame, live.
+- **Benchmark.** Measure CPU, RAM and frame rate, then copy the result as a table.
 
 ## Install
-Needs Plasma 6 and `kpackagetool6`.
 
-    ./install.sh      # install or upgrade under ~/.local
-    ./apply.sh        # optional: set dynb as wallpaper on all desktops
-    ./uninstall.sh    # remove (switch to another wallpaper first)
+### Manual
 
-Or choose "dynb" in Desktop and Wallpaper settings.
+```sh
+# 1. Clone the latest release (not main)
+tag=$(curl -fsSL https://api.github.com/repos/Ftoy99/dynb/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
+git clone --filter=blob:none --no-checkout https://github.com/Ftoy99/dynb.git ~/dynb
+cd ~/dynb
+git sparse-checkout set engine backgrounds/morning_city
+git checkout "$tag"
 
-## Presets
-| id | name |
+# 2. Build (as your user, no sudo)
+cd engine && cargo build --release
+
+# 3. Start it
+~/dynb/engine/hyprland/ctl.sh start
+```
+
+Then make it start with Hyprland. In `hyprland.conf`:
+
+```ini
+exec-once = ~/dynb/engine/hyprland/run.sh
+```
+
+or, with a Lua config:
+
+```lua
+hl.exec_once(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
+```
+
+Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/releases/latest) as `dynb-vX.Y.Z-linux-x86_64.tar.gz`. `tar -xzf dynb-vX.Y.Z-linux-x86_64.tar.gz -C ~` gives `~/dynb` with the same layout as the repo, ready to run (no Rust needed). The source install above is the one that can update itself.
+
+### Installation prompt with AI assistant
+
+Paste this into Claude Code or another coding agent running on the machine:
+
+```text
+Install dynb, an animated Hyprland wallpaper, from https://github.com/Ftoy99/dynb.
+Follow AGENTS.md in that repository exactly (read it from
+https://raw.githubusercontent.com/Ftoy99/dynb/main/AGENTS.md before doing anything).
+
+Rules:
+- Install only the latest official release tag (vX.Y.Z), never the main branch.
+- Clone into ~/dynb with a sparse checkout, as AGENTS.md describes.
+- Check every dependency first and tell me which ones are missing and the
+  command to install them; ask me before installing system packages.
+- Build as my user, no sudo.
+- Do not edit my Hyprland config yourself: show me the exact exec-once line
+  and where it goes, and wait for my OK.
+- Start dynb, then verify it with the checks in AGENTS.md
+  (layer present, tray icon present, `ctl.sh bench 10`) and show me the output.
+```
+
+## Usage
+
+Right-click the tray icon:
+
+| Menu item | What it does |
 |---|---|
-| `morning_city` | Morning City |
+| Pause / Resume | Freezes the scene; the tray stays alive |
+| FPS | Frame cap: 120, 60 or 30 |
+| Background | Switch between installed backgrounds |
+| Usage | Live frame cost of each part, plus Run benchmark and Copy last result |
+| Store… | Opens the store window |
+| Restart / Quit | Restart or stop the wallpaper |
+| Auto-check for updates | Checks for a new release at most every 6 h |
 
-## Add a preset
-1. Create `package/contents/ui/presets/<id>/Scene.qml`. Root item must expose
-   the properties `speed` (real), `fps` (int), `running` (bool), `petals`
-   (bool); optional `simMs` and `ticks` for perf checks. Use components from
-   `package/contents/ui/common/`.
-2. Add `{ id: "<id>", name: "<Name>" }` to `package/contents/ui/presets.js`.
-3. Preview it, then `./install.sh`.
+The store (`dynb-store`) is its own small process, so it adds nothing to the wallpaper's memory. It lists the catalogue with previews and lets you Install, Use or Remove a background. Morning City is the default and cannot be removed. It also shows live usage and the last benchmark.
 
-## Preview tools
-    qml preview/preview.qml -- <preset> [shot.png] [seconds] [w] [h] [speed]
-    preview/live.sh [preset] [w] [h]      # window that reloads on file changes
+Everything is scriptable through `engine/hyprland/ctl.sh`:
 
-With a shot path the preview renders for the given seconds, saves a PNG and
-prints `PERF fps=... simMs=... ticks=...`.
+```sh
+ctl.sh start | stop | restart | pause
+ctl.sh fps 30
+ctl.sh install <id> | remove <id>
+ctl.sh bench [secs] | bench-copy
+ctl.sh update
+```
 
-## Store and updates (Hyprland, Rust engine)
-Tray right-click -> "Store…" opens `dynb-store`, a separate small window
-(its own process, so the wallpaper's RAM is unchanged). It lists the presets in
-`presets/index.json` on GitHub (falls back to the local copy when offline).
-
-- Morning City is the default: it ships with the app and cannot be removed.
-- Preset code ships with the repo source, so nothing is downloaded per preset.
-  "Install" only adds the preset id to `PRESETS=` in `~/.config/dynb/settings`;
-  "Remove" takes it out; "Use" sets `PRESET=` and restarts the wallpaper.
-  The tray's Preset menu lists only installed presets.
-- A preset that is on GitHub but not yet in your copy shows "needs an engine
-  update first".
-- Engine updates (`UPDATE=engine`, default; `off` disables the check) only
-  update how the app works: `ctl.sh check` runs `git fetch` and reports whether
-  origin is ahead; `ctl.sh update` fast-forwards, rebuilds and restarts. New
-  presets from an update are never installed or switched on; they just show up
-  in the store. The tray checks at most every 6 h (git fetch only) and shows
-  "Update available" when there is one; toggle "Auto-check for updates" there.
-- Usage: tray "Usage" submenu and the store show the per-part frame cost.
-  `ctl.sh bench [secs]` (default 20, read-only) measures CPU, RAM and fps,
-  writes `$XDG_RUNTIME_DIR/dynb/bench.txt` and appends a line to
-  `~/.local/state/dynb/bench.log`.
-
-Add a preset to the store: add its scene code, an entry in
-`presets/index.json` (`id, name, description, author, version, thumb, default`)
-and a 640x360 `presets/<id>/thumb.png`.
+Settings live in `~/.config/dynb/settings`.
 
 ## Updates
-See tools/README.md.
+
+dynb updates only from official releases, never from `main`. The tray (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it checks out that tag, rebuilds and restarts. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
+
+Versions are `X.Y.Z`:
+
+- `v1.0.0` is the first release.
+- Fixes bump the last number: `v1.0.1`.
+- New features or larger changes bump the middle: `v1.1.0`.
+
+Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh migrate` once.
+
+## Backgrounds
+
+- **From the store:** tray, Store…, then Install and Use. Or `ctl.sh install <id>`.
+- **Make your own:** `ctl.sh new <id>` scaffolds `backgrounds/<id>/` from a template (`manifest.json`, `preview.png`, `src/`, `assets/`). Look at it with `ctl.sh preview`, render the store image with `ctl.sh thumb <id>`.
+- Full guide: [backgrounds/README.md](backgrounds/README.md).
+
+## Performance and benchmark
+
+```sh
+ctl.sh bench 20      # measure for 20 s (read-only)
+ctl.sh bench-copy    # copy the result to the clipboard as a Markdown table
+```
+
+The tray's Usage menu (Run benchmark, Copy last result) and the store do the same. The result has CPU (% of one core), RAM, drawn fps and the cost of each scene part per frame. A history line goes to `~/.local/state/dynb/bench.log`.
+
+To optimise, paste the copied table into Claude (or another assistant) together with the background's `src/`, for example: "Here is my dynb benchmark. Which parts cost the most, and how can I make them cheaper without changing the look?" Lowering the FPS cap is the quickest win.
+
+## Requirements
+
+- Hyprland, or another wlroots-based Wayland compositor with `wlr-layer-shell`
+- A GPU with OpenGL ES 2/3 (EGL)
+- Rust toolchain (stable `cargo`), to build
+- `git`, `curl`
+- `wl-clipboard` (benchmark copy), `libnotify` (`notify-send`)
+- A system tray host (for example Waybar's tray module) for the tray icon
+
+## Contributing and releasing
+
+Issues and pull requests are welcome. CI builds every push and pull request to `main`. New backgrounds: [backgrounds/README.md](backgrounds/README.md). Cutting a version: [RELEASING.md](RELEASING.md). Notes for AI agents: [AGENTS.md](AGENTS.md).
 
 ## License
-MIT, see LICENSE.
+
+MIT, see [LICENSE](LICENSE). Made by Ftoy99.

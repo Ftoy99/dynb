@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "backgrounds": [
+    {
+      "id": "morning_city",
+      "name": "Morning City",
+      "description": "Sunrise over a waterfront city: commuters, a train, a plane with a contrail, satellites, bird flocks, steam, flickering lamps and cherry petals.",
+      "author": "Ftoy99",
+      "version": "1.0.0",
+      "default": true
+    },
+    {
+      "id": "space",
+      "name": "Space",
+      "description": "Just stars: a realistic deep night sky with the Milky Way, coloured stars, gentle twinkle and a rare meteor. Almost free to run.",
+      "author": "Ftoy99",
+      "version": "1.0.0",
+      "default": false
+    }
+  ]
+}

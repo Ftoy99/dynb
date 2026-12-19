@@ -1,0 +1,441 @@
+#!/usr/bin/env bash
+# dynb control for Hyprland (CLI; the tray icon lives in the app itself).
+# Settings: ~/.config/dynb/settings (PRESET, FPS, SPEED, PRESETS=installed ids,
+# UPDATE=engine|off, CHANNEL=release|main, SPARSE=off to keep a full clone); run.sh reads them.
+# Updates follow GitHub releases (tags vX.Y.Z); CHANNEL=main follows the main branch (dev machines).
+usage="usage: ctl.sh <command>
+  wallpaper:   status | toggle | start | stop | restart | pause | resume | menu | fps N | use ID
+  backgrounds: list | install ID | remove ID | new ID [\"Name\"] | preview ID [secs] | thumb ID | index
+  engine:      check | update | build [--if-stale] | migrate | full
+  benchmark:   bench [secs]   (running wallpaper, live)
+               bench ID       (offline PROF: 300 frames at the biggest output size)
+               bench-copy     (last result as markdown -> clipboard, for Claude)"
+here="$(cd "$(dirname "$0")" && pwd)"
+engine="$(dirname "$here")"; repo="$(dirname "$engine")"; bgdir="$repo/backgrounds"
+conf="$HOME/.config/dynb/settings"
+DEFAULT_BG=morning_city
+mkdir -p "$(dirname "$conf")"
+[ -f "$conf" ] || printf 'PRESET=%s\nFPS=30\nSPEED=1\nPRESETS=%s\nUPDATE=engine\n' $DEFAULT_BG $DEFAULT_BG > "$conf"
+. "$conf"
+grep -q "^PRESETS=" "$conf" || echo "PRESETS=$DEFAULT_BG" >> "$conf"
+grep -q "^UPDATE=" "$conf" || echo "UPDATE=engine" >> "$conf"
+rt="${XDG_RUNTIME_DIR:-/tmp}/dynb"; mkdir -p "$rt"
+cache="$HOME/.cache/dynb"; mkdir -p "$cache"
+target="${DYNB_TARGET:-$engine/target}"; bin="$target/release/dynb"
+# DYNB_TEST=1: never restart the wallpaper or pop notifications (scripted tests)
+note() { [ -z "$DYNB_TEST" ] && command -v notify-send >/dev/null && notify-send -a dynb "dynb" "$1"; echo "$1"; }
+die() { echo "$1" >&2; exit 1; }
+setkey() { sed -i "s/^$1=.*/$1=$2/" "$conf"; grep -q "^$1=" "$conf" || echo "$1=$2" >> "$conf"; }
+
+# ---- wallpaper process ----
+pids() { pgrep -x dynb; }
+state() {
+  pids >/dev/null || { echo off; return; }
+  [ "$(cat "$rt/state" 2>/dev/null)" = paused ] && echo paused || echo running
+}
+start() { (setsid "$here/run.sh" >/dev/null 2>&1 &); sleep 0.5; }
+stop() { pkill -f "$here/run.sh" 2>/dev/null; pkill -TERM -x dynb 2>/dev/null; }
+restart_if_running() { [ -z "$DYNB_TEST" ] && [ "$(state)" != off ] && { stop; sleep 0.5; start; }; return 0; }
+# dynb toggles pause on SIGUSR1 (keeps the tray alive)
+toggle_pause() { pkill -USR1 -x dynb; }
+
+# CPU since last call (% of one core), RSS, drawn fps per screen
+stats() {
+  local now t=0 r=0 p prev pt pc cpu fps
+  for p in $(pids); do
+    t=$((t + $(awk '{print $14+$15}' /proc/$p/stat 2>/dev/null || echo 0)))
+    r=$((r + $(awk '/VmRSS/{print $2}' /proc/$p/status 2>/dev/null || echo 0)))
+  done
+  now=$(date +%s%N)
+  prev=$(cat "$rt/cpu.prev" 2>/dev/null); echo "$now $t" > "$rt/cpu.prev"
+  pt=${prev% *}; pc=${prev#* }
+  if [ -n "$prev" ] && [ "$now" -gt "$pt" ] && [ "$t" -ge "$pc" ]; then
+    cpu=$(( (t - pc) * 1000000000 / $(getconf CLK_TCK) * 100 / (now - pt) ))
+  else cpu="?"; fi
+  fps=$(awk '$1=="fps"{print $2}' "$rt/usage" 2>/dev/null)
+  S_CPU=$cpu; S_LONG="CPU ${cpu}% of a core · RAM $((r / 1024)) MB · drawn fps ${fps:-?}"
+}
+
+# ---- build ----
+stale() {
+  [ -x "$bin" ] || return 0
+  [ -n "$(find "$engine/src" "$engine/store/src" "$engine/build.rs" "$engine/Cargo.toml" "$engine/store/Cargo.toml" -newer "$bin" -print -quit 2>/dev/null)" ] && return 0
+  # any background folder added/removed/changed (previews and docs do not count)
+  [ -n "$(find "$bgdir" \( -name preview.png -o -name index.json -o -name README.md \) -prune -o -newer "$bin" -print -quit 2>/dev/null)" ]
+}
+build() {
+  # binary-only install (release tarball): nothing to build
+  [ -d "$engine/src" ] && [ -f "$engine/Cargo.toml" ] || { [ -x "$bin" ]; return; }
+  [ "$1" = --if-stale ] && ! stale && return 0
+  echo "building (log: $rt/build.log)..."
+  if (cd "$engine" && CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then
+    touch "$bin"; return 0
+  fi
+  tail -20 "$rt/build.log" >&2; return 1
+}
+# --shot render of background ID: shot ID SECS RENDER_WxH OUT [SAVE_WxH]
+shot() {
+  build --if-stale || return 1
+  "$bin" --preset "$1" --shot "$4" "$2" "$3" $5
+}
+
+# ---- backgrounds + sparse checkout ----
+valid_id() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "bad id \"$1\" (letters, digits, _ and - only)"; }
+is_sparse() { [ "$(git -C "$repo" config --bool core.sparseCheckout 2>/dev/null)" = true ]; }
+tracked() { git -C "$repo" cat-file -e "HEAD:backgrounds/$1/manifest.json" 2>/dev/null; }
+present() { [ -f "$bgdir/$1/manifest.json" ] && [ -f "$bgdir/$1/src/mod.rs" ]; }
+installed_ids() { printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } | awk 'NF && !s[$0]++'; }
+save_installed() { setkey PRESETS "$(printf '%s\n' "$@" | awk 'NF && !s[$0]++' | paste -sd,)"; . "$conf"; }
+# cone mode: engine/ + backgrounds/<installed>/ (root files and backgrounds/index.json come with it)
+sparse_dirs() { echo engine; installed_ids | sed 's#^#backgrounds/#'; }
+# untracked local folders are never touched
+apply_sparse() { git -C "$repo" sparse-checkout set --cone $(sparse_dirs); }
+
+migrate() {
+  git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git checkout, nothing to do"; touch "$cache/migrated"; return 0; }
+  # leftovers of the old layout (app/ build dir, no tracked files left in it)
+  if [ -d "$repo/app" ] && [ -z "$(git -C "$repo" ls-files app hyprland)" ]; then
+    rm -rf "$repo/app/target" && rmdir "$repo/app" 2>/dev/null
+    rmdir "$repo/hyprland" 2>/dev/null
+    echo "removed old app/target build dir"
+  fi
+  if [ "$SPARSE" = off ]; then echo "SPARSE=off: keeping the full checkout"; touch "$cache/migrated"; return 0; fi
+  [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null | head -1)" ] && { echo "local changes in the repo, not converting (run ctl.sh migrate after committing)"; return 1; }
+  apply_sparse || return 1
+  # later fetches skip file contents; checkout fetches only what the sparse set needs
+  git -C "$repo" config remote.origin.promisor true
+  git -C "$repo" config remote.origin.partialclonefilter blob:none
+  touch "$cache/migrated"
+  echo "sparse checkout: $(sparse_dirs | tr '\n' ' ')"
+}
+full() {
+  setkey SPARSE off
+  git -C "$repo" sparse-checkout disable && echo "full checkout (all backgrounds); ctl.sh migrate to go back after removing SPARSE=off"
+}
+
+install_bg() {
+  local id="$1" br
+  valid_id "$id"
+  if present "$id" && ! tracked "$id"; then echo "$id is a local folder, already built in"; return 0; fi
+  if ! tracked "$id"; then
+    # not in this version: main channel pulls; release channel needs a newer release first
+    if [ "$CHANNEL" = main ]; then
+      git -C "$repo" fetch -q origin main || die "offline? fetch failed"
+      git -C "$repo" cat-file -e "origin/main:backgrounds/$id/manifest.json" 2>/dev/null || die "no background \"$id\" on GitHub"
+      git -C "$repo" pull --ff-only -q origin main || die "engine update failed (local changes?)"
+    else
+      die "$id is not in dynb v$(local_version): update to a newer release first (ctl.sh update)"
+    fi
+  fi
+  save_installed $(installed_ids) "$id"
+  if is_sparse; then apply_sparse || die "sparse checkout failed"; fi
+  build || die "build failed, see $rt/build.log"
+  note "installed $id"
+}
+remove_bg() {
+  local id="$1" cur="$PRESET"
+  valid_id "$id"
+  [ "$id" = "$DEFAULT_BG" ] && die "$id is the default background, it cannot be removed"
+  if present "$id" && ! tracked "$id"; then die "$id is a local folder (not from GitHub); delete backgrounds/$id yourself if you want it gone"; fi
+  save_installed $(installed_ids | grep -vx "$id")
+  [ "$cur" = "$id" ] && setkey PRESET "$DEFAULT_BG"
+  if is_sparse; then apply_sparse || die "sparse checkout failed"; fi
+  build || die "build failed, see $rt/build.log"
+  [ "$cur" = "$id" ] && restart_if_running
+  note "removed $id"
+}
+use_bg() {
+  valid_id "$1"
+  present "$1" || die "$1 is not installed: ctl.sh install $1"
+  setkey PRESET "$1"
+  build --if-stale || die "build failed, see $rt/build.log"
+  restart_if_running
+  echo "using $1"
+}
+list_bg() {
+  python3 - "$bgdir" "$(installed_ids | paste -sd,)" "${PRESET:-$DEFAULT_BG}" <<'EOF'
+import json, os, sys
+d, inst, cur = sys.argv[1], sys.argv[2].split(","), sys.argv[3]
+try: idx = json.load(open(f"{d}/index.json")).get("backgrounds", [])
+except Exception: idx = []
+ids = [b["id"] for b in idx]
+local = sorted(x for x in os.listdir(d) if os.path.isfile(f"{d}/{x}/manifest.json") and x not in ids) if os.path.isdir(d) else []
+for i in ids + local:
+    st = "local" if i in local else ("installed" if i in inst else "available")
+    print(f"{'*' if i == cur else ' '} {i:20} {st}")
+EOF
+}
+new_bg() {
+  local id="$1" name="${2:-$1}"
+  valid_id "$id"
+  [ -e "$bgdir/$id" ] && die "backgrounds/$id already exists"
+  cp -r "$engine/template" "$bgdir/$id"
+  python3 - "$bgdir/$id/manifest.json" "$id" "$name" "$(git -C "$repo" config user.name || true)" <<'EOF'
+import json, sys
+p, i, n, a = sys.argv[1:]
+m = json.load(open(p)); m.update(id=i, name=n, author=a, version="0.1.0", default=False)
+json.dump(m, open(p, "w"), indent=2); open(p, "a").write("\n")
+EOF
+  build || die "build failed, see $rt/build.log"
+  echo "created backgrounds/$id (edit src/mod.rs; API: backgrounds/README.md)"
+  echo "next: ctl.sh preview $id | ctl.sh use $id | ctl.sh thumb $id | ctl.sh bench $id"
+}
+preview_bg() {
+  local out="$cache/preview_$1.png"
+  valid_id "$1"; present "$1" || die "no backgrounds/$1"
+  shot "$1" "${2:-30}" 1920x1080 "$out" >/dev/null && echo "$out"
+}
+thumb_bg() {
+  local out="$bgdir/$1/preview.png" sz
+  valid_id "$1"; present "$1" || die "no backgrounds/$1"
+  shot "$1" "${2:-30}" 1920x1080 "$out" 640x360 >/dev/null || return 1
+  sz=$(stat -c %s "$out")
+  echo "$out ($((sz / 1024)) KB)"; [ "$sz" -gt 153600 ] && echo "warning: over 150 KB"
+  return 0
+}
+# backgrounds/index.json (the store catalogue) from the manifests checked out here
+index_bg() {
+  python3 - "$bgdir" <<'EOF'
+import json, os, sys
+d = sys.argv[1]; p = f"{d}/index.json"
+try: old = json.load(open(p)).get("backgrounds", [])
+except Exception: old = []
+byid = {b["id"]: b for b in old}
+keys = ["id", "name", "description", "author", "version", "default"]
+for x in sorted(os.listdir(d)):
+    m = f"{d}/{x}/manifest.json"
+    if os.path.isfile(m):
+        j = json.load(open(m)); j["id"] = x
+        byid[x] = {k: j.get(k, False if k == "default" else "") for k in keys}
+bgs = sorted(byid.values(), key=lambda b: (not b.get("default"), b["id"]))
+json.dump({"version": 2, "backgrounds": bgs}, open(p, "w"), indent=2); open(p, "a").write("\n")
+print(f"{p}: {len(bgs)} backgrounds")
+EOF
+}
+
+# ---- engine updates ----
+API="https://api.github.com/repos/Ftoy99/dynb/releases/latest"
+# X.Y.Z: release tag checked out, else the built binary, else Cargo.toml
+local_version() {
+  local v; v=$(git -C "$repo" describe --tags --abbrev=0 2>/dev/null)
+  [ -z "$v" ] && [ -x "$bin" ] && v=$("$bin" --version 2>/dev/null | awk '{print $2}')
+  [ -z "$v" ] && v=$(sed -n 's/^version = "\(.*\)"/\1/p' "$engine/Cargo.toml" 2>/dev/null | head -1)
+  echo "${v#v}"
+}
+# newest published (non-prerelease) release tag, e.g. v1.2.0; empty when there is none
+# (sets HTTP: 200 found, 404 no release yet, 000 offline)
+latest_tag() {
+  local body; body=$(mktemp)
+  HTTP=$(curl -sS --max-time 10 -o "$body" -w '%{http_code}' -H 'Accept: application/vnd.github+json' "$API" 2>/dev/null)
+  echo "$HTTP" > "$rt/tag.http"
+  [ "$HTTP" = 200 ] && python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tag_name",""))' "$body" 2>/dev/null
+  rm -f "$body"
+}
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }  # $1 > $2
+write_update() { printf 'checked=%s\nahead=%s\nlatest=%s\nresult=%s\n' "$(date +%s)" "$1" "$2" "$3" > "$cache/update"; }
+# result in ~/.cache/dynb/update (read by the tray and the store)
+check() {
+  local cur tag ahead=0 msg
+  cur=$(local_version)
+  if [ "$CHANNEL" = main ]; then
+    if git -C "$repo" fetch -q origin main 2>/dev/null; then
+      ahead=$(git -C "$repo" rev-list --count "HEAD..origin/main" 2>/dev/null || echo 0)
+      if [ "$ahead" -gt 0 ]; then msg="main: $ahead new commit(s)"; else msg="main: up to date"; fi
+    else msg="check failed (offline?)"; ahead=0; fi
+    write_update "$ahead" main "$msg"; echo "$msg"; return 0
+  fi
+  latest_tag > "$rt/tag"; tag=$(cat "$rt/tag")
+  HTTP=$(cat "$rt/tag.http" 2>/dev/null)
+  if [ -n "$tag" ] && newer "${tag#v}" "$cur"; then ahead=1; msg="update available: $tag (you have v$cur)"
+  elif [ -n "$tag" ]; then msg="up to date (v$cur)"
+  elif [ "$HTTP" = 404 ]; then msg="no release"
+  else msg="check failed (offline?)"; fi
+  write_update "$ahead" "$tag" "$msg"; echo "$msg"
+}
+# release: check out the newest release tag (detached; the sparse set stays);
+# CHANNEL=main: fast-forward main. Rebuild + restart either way.
+update() {
+  local tag cur
+  if [ "$CHANNEL" = main ]; then
+    git -C "$repo" checkout -q main 2>/dev/null
+    git -C "$repo" pull --ff-only -q origin main || { note "Update failed (local changes or offline)"; return 1; }
+    write_update 0 main "updated to main $(git -C "$repo" rev-parse --short HEAD) $(date '+%F %H:%M')"
+  else
+    cur=$(local_version); tag=$(latest_tag)
+    [ -z "$tag" ] && { echo "no release"; return 1; }
+    newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; return 0; }
+    git -C "$repo" fetch -q --tags origin || { note "Update failed (offline?)"; return 1; }
+    git -C "$repo" -c advice.detachedHead=false checkout -q "$tag" || { note "Update failed (local changes?)"; return 1; }
+    write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
+  fi
+  build || { note "Updated, but the build failed: see $rt/build.log"; return 1; }
+  note "dynb updated to v$(local_version)"
+  restart_if_running
+}
+
+# ---- benchmark ----
+# system lines shared by live + offline results
+sysinfo() {
+  echo "version v$(local_version) (${CHANNEL:-release} channel)"
+  echo "commit $(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo '?')"
+  echo "cpu_model $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')"
+  echo "kernel $(uname -r)"
+  if command -v hyprctl >/dev/null; then
+    echo "monitors $(hyprctl monitors -j 2>/dev/null | python3 -c 'import json,sys; print(", ".join("%s %dx%d@%.0fHz scale %g" % (m["name"], m["width"], m["height"], m["refreshRate"], m["scale"]) for m in json.load(sys.stdin)))' 2>/dev/null)"
+  fi
+}
+bg_version() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version",""))' "$bgdir/$1/manifest.json" 2>/dev/null; }
+# live: the running wallpaper over N seconds (read-only)
+bench_live() {
+  local secs="${1:-20}" pid t0 t1 tck r peak=0 sum=0 n=0 cpu last="" samples out
+  pid=$(pgrep -x dynb | head -1)
+  [ -z "$pid" ] && { echo "dynb not running"; return 1; }
+  mkdir -p "$HOME/.local/state/dynb"
+  samples=$(mktemp)
+  tck=$(getconf CLK_TCK)
+  t0=$(awk '{print $14+$15}' "/proc/$pid/stat")
+  for _ in $(seq "$secs"); do
+    sleep 1
+    [ -d "/proc/$pid" ] || { rm -f "$samples"; echo "dynb exited during benchmark"; return 1; }
+    r=$(awk '/VmRSS/{print $2}' "/proc/$pid/status")
+    sum=$((sum + r)); n=$((n + 1)); [ "$r" -gt "$peak" ] && peak=$r
+    # one sample per new usage file (written every ~3 s)
+    if [ -f "$rt/usage" ] && [ "$(stat -c %Y "$rt/usage")" != "$last" ]; then
+      last=$(stat -c %Y "$rt/usage"); cat "$rt/usage" >> "$samples"; echo "--" >> "$samples"
+    fi
+  done
+  t1=$(awk '{print $14+$15}' "/proc/$pid/stat")
+  cpu=$(awk -v a="$t0" -v b="$t1" -v k="$tck" -v s="$secs" 'BEGIN{printf "%.1f", (b-a)/k/s*100}')
+  out="$rt/bench.txt"
+  {
+    echo "date $(date '+%F %H:%M')"
+    echo "mode live $secs s, running wallpaper, ms summed over outputs per render tick"
+    sysinfo
+    awk '$1=="commit"{print "commit_running " $2} $1=="gl_renderer"||$1=="gl_version"' "$rt/info" 2>/dev/null
+    local bg; bg=$(awk '$1=="background"{print $2}' "$rt/info" 2>/dev/null); bg=${bg:-${PRESET:-$DEFAULT_BG}}
+    echo "background $bg v$(bg_version "$bg")"
+    echo "target_fps ${FPS:-30}"
+    echo "cpu $cpu"
+    echo "rss_avg $((sum / n / 1024))"
+    echo "rss_peak $((peak / 1024))"
+    # per-output fps from the last sample
+    awk '$1=="fps"{f=$2} $1=="outputs"{o=$2} END{ if(f=="") {print "fps ?"; exit}
+      nf=split(f,a,"/"); no=split(o,b,"/"); s=""; for(i=1;i<=nf;i++) s=s (i>1?", ":"") (i<=no?b[i]" ":"") a[i]; print "fps " s }' "$samples"
+    # parts/flush/step/swap/total averaged over all samples
+    awk '$1=="--"||$1=="fps"||$1=="outputs"{next} {k=$1; if(NF<3) x[k]=1; gsub("%","",$3); ms[k]+=$2; sh[k]+=$3; c[k]++}
+      END{for(k in ms){ if(x[k]) printf "%s %.3f\n", k, ms[k]/c[k];
+                         else printf "part %s %.3f %.1f\n", k, ms[k]/c[k], sh[k]/c[k] }}' "$samples" | sort -k1,1 -k3,3nr
+  } > "$out"
+  rm -f "$samples"
+  local line="$(date '+%F %H:%M') ${PRESET:-$DEFAULT_BG} @${FPS:-30}fps ${secs}s: CPU ${cpu}% RAM avg $(awk '$1=="rss_avg"{print $2}' "$out") MB peak $(awk '$1=="rss_peak"{print $2}' "$out") MB frame $(awk '$1=="total"{print $2}' "$out") ms"
+  echo "$line" >> "$HOME/.local/state/dynb/bench.log"
+  command -v notify-send >/dev/null && notify-send -a dynb "dynb benchmark" "$line"
+  cat "$out"
+}
+# offline: DYNB_PROF render of ID (no compositor in the loop): 300 frames after 30 s of sim
+bench_offline() {
+  local id="$1" size prof out
+  valid_id "$id"; present "$id" || die "no backgrounds/$id (ctl.sh install $id)"
+  size=$(hyprctl monitors -j 2>/dev/null | python3 -c 'import json,sys; m=max(json.load(sys.stdin), key=lambda m: m["width"]*m["height"]); print("%dx%d" % (m["width"], m["height"]))' 2>/dev/null)
+  size=${2:-${size:-2560x1440}}
+  build --if-stale || die "build failed, see $rt/build.log"
+  prof=$(DYNB_PROF=1 "$bin" --preset "$id" --shot "$cache/bench_shot.png" 30 "$size" 2>&1) || { echo "$prof"; return 1; }
+  out="$rt/bench.txt"
+  {
+    echo "date $(date '+%F %H:%M')"
+    echo "mode offline PROF, 300 frames at $size after 30 s of sim, one output, no vsync"
+    sysinfo
+    echo "$prof" | awk '/^GPU /{sub(/^GPU /,""); n=index($0," | "); print "gl_renderer " substr($0,1,n-1); print "gl_version " substr($0,n+3)}'
+    echo "background $id v$(bg_version "$id")"
+    echo "$prof" | awk '$1=="PROF"{ if($2=="flush"||$2=="step"){x[$2]=$3} else { if(!($2 in ms)) o[++n]=$2; ms[$2]+=$3 } }
+      END{ for(k in ms) d+=ms[k]; for(i=1;i<=n;i++){k=o[i]; printf "part %s %.3f %.1f\n", k, ms[k], (d>0?ms[k]/d*100:0)}
+           printf "flush %.3f\nstep %.3f\ntotal %.3f\n", x["flush"], x["step"], d+x["flush"]+x["step"] }' | sort -k1,1 -k3,3nr
+  } > "$out"
+  cat "$out"
+}
+# last result as markdown for Claude -> clipboard
+bench_copy() {
+  local f="$rt/bench.txt" out
+  [ -f "$f" ] || { echo "no benchmark yet"; return 1; }
+  out=$(python3 - "$f" <<'EOF'
+import sys
+kv, parts, extra = {}, [], []
+for l in open(sys.argv[1]):
+    f = l.split()
+    if not f: continue
+    if f[0] == "part": parts.append(f[1:4])
+    elif f[0] in ("flush", "swap", "step", "total"): extra.append((f[0], f[1]))
+    else: kv[f[0]] = l.split(None, 1)[1].strip() if len(f) > 1 else ""
+g = kv.get
+o = ["dynb benchmark — paste this to Claude to optimize", ""]
+o.append(f"- date: {g('date','?')}")
+o.append(f"- mode: {g('mode','?')}")
+c = g("commit", "?")
+if g("commit_running") and g("commit_running") != c: c += f" (running build: {g('commit_running')})"
+o.append(f"- dynb: {g('version','?')}, commit {c}")
+o.append(f"- background: {g('background','?')}")
+o.append(f"- GPU: {g('gl_renderer','?')} | {g('gl_version','?')}")
+o.append(f"- outputs: {g('monitors','?')}")
+o.append(f"- CPU: {g('cpu_model','?')}, kernel {g('kernel','?')}")
+if "target_fps" in kv: o.append(f"- target fps: {g('target_fps')}")
+if "fps" in kv: o.append(f"- drawn fps per output: {g('fps')}")
+if "cpu" in kv: o.append(f"- process: CPU {g('cpu')}% of one core, RAM avg {g('rss_avg','?')} MB (peak {g('rss_peak','?')} MB)")
+o += ["", "| part | ms/frame | share of draw |", "|---|---|---|"]
+o += [f"| {k} | {ms} | {sh}% |" for k, ms, sh in parts]
+o += [f"| {k} | {v} | |" for k, v in extra]
+print("\n".join(o))
+EOF
+)
+  if command -v wl-copy >/dev/null; then printf '%s\n' "$out" | wl-copy; echo "copied"; else printf '%s\n' "$out"; fi
+  command -v notify-send >/dev/null && notify-send -a dynb "dynb" "Benchmark result copied (paste it to Claude)"
+  return 0
+}
+
+case "$1" in
+  status)
+    s=$(state)
+    case $s in
+      running) stats; txt="󰸉 ${S_CPU}%"; tip="dynb: $PRESET, target ${FPS} fps\\n$S_LONG\\nclick pause, right-click menu" ;;
+      paused)  txt="󰏤"; tip="dynb paused — click resume, right-click menu" ;;
+      off)     txt="󰸉"; tip="dynb off — click start, right-click menu" ;;
+    esac
+    printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' "$txt" "$s" "$tip" ;;
+  toggle) case $(state) in running|paused) toggle_pause ;; off) start ;; esac ;;
+  pause) [ "$(state)" = running ] && toggle_pause ;;
+  resume) [ "$(state)" = paused ] && toggle_pause ;;
+  start) [ "$(state)" = off ] && start ;;
+  stop) stop ;;
+  restart) stop; sleep 0.5; start ;;
+  fps) f=${2:-30}; [ "$f" -ge 30 ] 2>/dev/null || f=30; setkey FPS "$f"; restart_if_running ;;
+  use|preset) use_bg "$2" ;;
+  list) list_bg ;;
+  install) install_bg "$2" ;;
+  remove) remove_bg "$2" ;;
+  new) new_bg "$2" "$3" ;;
+  preview) preview_bg "$2" "$3" ;;
+  thumb) thumb_bg "$2" "$3" ;;
+  index) index_bg ;;
+  check) check ;;
+  update) update ;;
+  build) build "$2" ;;
+  migrate) migrate ;;
+  full) full ;;
+  bench) if [ -z "$2" ] || [[ "$2" =~ ^[0-9]+$ ]]; then bench_live "$2"; else bench_offline "$2" "$3"; fi ;;
+  bench-copy) bench_copy ;;
+  menu)
+    s=$(state)
+    case $s in running) first="󰏤  Pause" ;; paused) first="󰐊  Resume" ;; off) first="󰐊  Start" ;; esac
+    stats
+    opts="$first\n󰑓  Restart\n󰓛  Stop\n󰔛  FPS 120\n󰔛  FPS 60\n󰔛  FPS 30 (lightest)\n󰓅  Benchmark: $S_LONG"
+    for p in $(installed_ids) $(list_bg | awk '$3=="local"{print $2}'); do present "$p" && opts="$opts\n󰸉  Background: $p"; done
+    opts="$opts\n󰚰  Update from GitHub"
+    pick=$(printf "$opts" | rofi -dmenu -i -p "dynb ($s, $PRESET, ${FPS} fps)")
+    case "$pick" in
+      *Pause|*Resume) toggle_pause ;; *Start) start ;;
+      *Restart) "$0" restart ;; *Stop) stop ;;
+      *"FPS 120"*) "$0" fps 120 ;; *"FPS 60"*) "$0" fps 60 ;; *"FPS 30"*) "$0" fps 30 ;;
+      *"Background: "*) "$0" use "${pick##*Background: }" ;;
+      *Update*) "$0" update ;;
+    esac ;;
+  *) echo "$usage"; exit 1 ;;
+esac

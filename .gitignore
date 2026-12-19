@@ -1,7 +1,8 @@
+target/
 *.blend1
 *.png
-!package/contents/images/*.png
+!backgrounds/*/preview.png
+!backgrounds/*/assets/**/*.png
+!engine/template/preview.png
 /tmp/
-app/target/
 *.bak_tray
-!presets/*/thumb.png
