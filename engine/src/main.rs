@@ -699,6 +699,34 @@ fn shot(cfg: &Config) {
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&bytes).unwrap();
     println!("SHOT {path} simMs={sim_ms:.3} drawMs={draw_ms:.2}");
+    // DYNB_SEQ=FRAMES,STEPS: then save FRAMES more frames, STEPS sim ticks apart,
+    // as <path>.000.png ... (for README GIFs via ffmpeg)
+    if let Some((nf, every)) = std::env::var("DYNB_SEQ").ok().and_then(|v| {
+        let (a, b) = v.split_once(',')?;
+        Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))
+    }) {
+        for i in 0..nf {
+            for _ in 0..every.max(1) {
+                world.step(dt * cfg.speed);
+            }
+            world.draw(&mut canvas);
+            canvas.flush();
+            let img = canvas.screenshot().expect("screenshot");
+            let (buf, iw, ih) = img.into_contiguous_buf();
+            let mut bytes = Vec::with_capacity(iw * ih * 4);
+            for p in buf.iter() {
+                bytes.extend_from_slice(&[p.r, p.g, p.b, 255]);
+            }
+            let (bytes, iw, ih, color) = report::fit(bytes, iw, ih, save);
+            let fp = format!("{path}.{i:03}.png");
+            let f = std::fs::File::create(&fp).expect("png file");
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(f), iw as u32, ih as u32);
+            enc.set_color(color);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().unwrap().write_image_data(&bytes).unwrap();
+        }
+        println!("SEQ {nf} frames");
+    }
 }
 
 fn main() {

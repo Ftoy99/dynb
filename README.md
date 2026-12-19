@@ -9,11 +9,12 @@
 [![Platform: Hyprland / Wayland](https://img.shields.io/badge/platform-Hyprland%20%7C%20Wayland-7b5cff)](#requirements)
 [![CI](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml)
 
-![Morning City, the default background](backgrounds/morning_city/preview.png)
+![Morning City, the default background, animated](docs/media/morning_city.gif)
 
 [Download](https://github.com/Ftoy99/dynb/releases/latest) ·
 [Install](#install) ·
-[Backgrounds](#backgrounds) ·
+[Backgrounds](#available-backgrounds) ·
+[Screenshots](#screenshots) ·
 [Changelog](CHANGELOG.md)
 
 </div>
@@ -83,6 +84,16 @@ Rules:
   (layer present, tray icon present, `ctl.sh bench 10`) and show me the output.
 ```
 
+## Screenshots
+
+The store: browse, install and switch backgrounds, check for engine updates, run a benchmark.
+
+![DynB store](docs/media/store.png)
+
+Space with the aurora up:
+
+![Space background, animated](docs/media/space.gif)
+
 ## Usage
 
 Right-click the tray icon:
@@ -125,12 +136,12 @@ Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh mi
 
 ## Backgrounds
 
-### Included
+### Available backgrounds
 
 | | Background | What you see | Cost |
 |---|---|---|---|
-| <img src="backgrounds/morning_city/preview.png" width="320"> | **Morning City** (default) | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~1.3 ms/frame |
-| <img src="backgrounds/space/preview.png" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.7 ms/frame, the lightest |
+| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** (default) | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~1.3 ms/frame |
+| <img src="docs/media/space.gif" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.7 ms/frame, the lightest |
 
 Cost is CPU time per frame at 2560x1440 (`ctl.sh bench`); both run well under 10 % of one core at 60 fps.
 
