@@ -1,0 +1,11 @@
+[Unit]
+Description=dynb wallpaper: hourly update check
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

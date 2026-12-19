@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="Preset" type="String">
+      <default>morning_city</default>
+    </entry>
+    <entry name="Speed" type="Double">
+      <default>1.0</default>
+      <min>0.1</min>
+      <max>3.0</max>
+    </entry>
+    <entry name="Fps" type="Int">
+      <default>30</default>
+      <min>10</min>
+      <max>144</max>
+    </entry>
+    <entry name="Petals" type="Bool">
+      <default>true</default>
+    </entry>
+    <entry name="Paused" type="Bool">
+      <default>false</default>
+    </entry>
+  </group>
+</kcfg>
