@@ -264,7 +264,7 @@ Item {
             p.h = laneH(a.lane); p.z = 1 + a.lane;
             p.phase = a.phase; p.mode = a.state; p.face = a.face;
             p.drink = a.drink; p.cyclist = a.cyclist; p.tint = a.tint;
-            p.pid = a.id; p.run = a.run; p.dog = a.dog; p.act = a.act; p.st = a.st; p.flash = a.flash;
+            p.pid = a.id; p.style = a.style; p.run = a.run; p.dog = a.dog; p.act = a.act; p.st = a.st; p.flash = a.flash;
             p.phone = (a.state === "walk" && a.tint === 2 && !a.drink) || a.state === "chat" && a.tint === 4;
         }
     }

@@ -22,16 +22,21 @@ Item {
     property real flash: 0            // camera flash 0..1
     property int pid: 0
     property int tint: 0
+    property int style: 0              // random look seed, re-rolled each time the person re-enters
     width: 1; height: 1
 
     // ---------------- cast: outfit picked from pid/tint (0 salaryman, 1 trench, 2 dress, 3 casual, 4 puffer, 5 student)
-    readonly property color accent: ["#ff6fb5", "#6fe0ff", "#c38bff", "#ffd36f", "#ff8f8f"][(tint + pid) % 5]
+    // every part is picked independently from the style seed: mix-and-match look
+    function hh(k) { var x = (style ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0; x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0; x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) >>> 0; return (x ^ (x >>> 16)) >>> 0; }
+    readonly property color accent: ["#ff6fb5", "#6fe0ff", "#c38bff", "#ffd36f", "#ff8f8f", "#8fffc8"][hh(22) % 6]
     readonly property color rim: "#ff92cc"
     readonly property color ink: "#161b46"
-    readonly property int outfit: (pid * 5 + tint * 11 + (pid >> 1) * 3 + 1) % 6
-    function pick(arr, k) { return arr[(pid + tint * 2 + k) % arr.length]; }
-    readonly property bool fem: outfit === 2 || (outfit === 5 && pid % 2 === 0)
-    readonly property bool hoodie: outfit === 3 && pid % 2 === 0
+    readonly property int outfit: hh(0) % 6
+    function pick(arr, k) { return arr[hh(k + 10) % arr.length]; }
+    readonly property bool fem: outfit === 2 || (outfit === 5 && hh(20) % 2 === 0)
+    readonly property bool hoodie: outfit === 3 && hh(26) % 2 === 0
+    readonly property bool scarf: outfit === 1 || outfit === 4 || (outfit !== 2 && hh(23) % 4 === 0)
+    readonly property bool capOn: outfit === 3 && hh(24) % 3 === 0
     readonly property color topCol: outfit === 0 ? pick(["#2a3366", "#33305f", "#243b66", "#3b2e5e", "#2d3a5c"], 0)
         : outfit === 1 ? pick(["#a496c4", "#b4a2b0", "#97a5cc", "#bfa9b8", "#9aa8b8"], 1)
         : outfit === 2 ? pick(["#8f7fd0", "#c49ad8", "#7f9ad0", "#c9a8b8", "#9a8fd8"], 2)
@@ -43,13 +48,13 @@ Item {
     readonly property color skirtCol: outfit === 1 ? topCol
         : outfit === 2 ? pick(["#6b3f8f", "#2f7a8c", "#5a3d8f", "#8a3f7a", "#33508f"], 7)
         : pick(["#5b2f70", "#2a3f7a", "#6a3560", "#3a3a80"], 7)
-    readonly property bool hasSkirt: outfit === 1 || outfit === 2 || (outfit === 5 && pid % 2 === 0)
-    readonly property real skirtLen: outfit === 1 ? 0.31 : (outfit === 2 ? 0.44 : 0.38)
+    readonly property bool hasSkirt: outfit === 1 || outfit === 2 || (outfit === 5 && hh(20) % 2 === 0)
+    readonly property real skirtLen: (outfit === 1 ? 0.31 : (outfit === 2 ? 0.44 : 0.38)) - 0.02 * (hh(25) % 3)
     readonly property color coat: topCol
     readonly property color skin: pick(["#d4a3b8", "#b9849f", "#9c7396", "#c49aa8"], 8)
     readonly property color hair: pick(["#141838", "#2a1f45", "#3a2236", "#1d3a50", "#2c2238"], 9)
     // 0 short, 1 long, 2 bun, 3 ponytail
-    readonly property int hairStyle: [[0, 0, 0, 3], [0, 1, 1, 2], [1, 2, 1, 2], [0, 3, 0, 2], [1, 0, 3, 0], [3, 1, 3, 2]][outfit][(pid * 3 + tint) % 4]
+    readonly property int hairStyle: [[0, 0, 0, 3], [0, 1, 1, 2], [1, 2, 1, 2], [0, 3, 0, 2], [1, 0, 3, 0], [3, 1, 3, 2]][outfit][hh(21) % 4]
     readonly property color shoe: outfit === 3 ? accent : ink
     readonly property real torsoW: outfit === 4 ? 0.29 : (outfit === 3 && hoodie ? 0.26 : (outfit === 1 ? 0.25 : 0.24))
     readonly property real torsoBot: outfit === 4 ? 0.1 : (outfit === 3 ? 0.08 : 0.05)
@@ -355,8 +360,8 @@ Item {
                 Rectangle { visible: p.outfit === 5; x: -0.19 * p.h; y: -0.04 * p.h; width: 0.14 * p.h; height: 0.1 * p.h; radius: 0.02 * p.h; color: "#6a3a60"
                             Rectangle { x: 0; y: 0; width: parent.width; height: 0.035 * p.h; radius: 0.02 * p.h; color: p.accent; opacity: 0.8 } }
                 // scarf: trench, puffer, some casuals
-                Rectangle { visible: p.outfit === 1 || p.outfit === 4; x: -0.11 * p.h; y: -0.43 * p.h; width: 0.21 * p.h; height: 0.075 * p.h; radius: height / 2; color: p.accent }
-                Rectangle { visible: p.outfit === 1 || p.outfit === 4; x: 0.03 * p.h; y: -0.4 * p.h; width: 0.05 * p.h; height: 0.2 * p.h; radius: 0.015 * p.h; color: p.accent
+                Rectangle { visible: p.scarf; x: -0.11 * p.h; y: -0.43 * p.h; width: 0.21 * p.h; height: 0.075 * p.h; radius: height / 2; color: p.accent }
+                Rectangle { visible: p.scarf; x: 0.03 * p.h; y: -0.4 * p.h; width: 0.05 * p.h; height: 0.2 * p.h; radius: 0.015 * p.h; color: p.accent
                             rotation: p.moving ? 4 * p.sinP : 0; transformOrigin: Item.Top }
                 // head
                 Item {
@@ -380,14 +385,14 @@ Item {
                     Rectangle { visible: p.outfit === 4; x: -0.095 * p.h; y: -0.135 * p.h; width: 0.185 * p.h; height: 0.026 * p.h; radius: 0.01 * p.h; color: Qt.darker(p.accent, 1.3) }
                     Rectangle { visible: p.outfit === 4; x: -0.03 * p.h; y: -0.245 * p.h; width: 0.05 * p.h; height: width; radius: width / 2; color: Qt.lighter(p.accent, 1.2) }
                     // cap or headphones (casual)
-                    Rectangle { visible: p.outfit === 3 && p.pid % 3 === 0; x: -0.085 * p.h; y: -0.21 * p.h; width: 0.16 * p.h; height: 0.085 * p.h; radius: 0.04 * p.h; color: Qt.darker(p.topCol, 1.2) }
-                    Rectangle { visible: p.outfit === 3 && p.pid % 3 === 0; x: 0.04 * p.h; y: -0.14 * p.h; width: 0.085 * p.h; height: 0.022 * p.h; radius: height / 2; color: Qt.darker(p.topCol, 1.5) }
+                    Rectangle { visible: p.capOn; x: -0.085 * p.h; y: -0.21 * p.h; width: 0.16 * p.h; height: 0.085 * p.h; radius: 0.04 * p.h; color: Qt.darker(p.topCol, 1.2) }
+                    Rectangle { visible: p.capOn; x: 0.04 * p.h; y: -0.14 * p.h; width: 0.085 * p.h; height: 0.022 * p.h; radius: height / 2; color: Qt.darker(p.topCol, 1.5) }
                     Item {
-                        visible: p.outfit === 3 && p.pid % 3 !== 0
+                        visible: p.outfit === 3 && !p.capOn
                         x: -0.085 * p.h; y: -0.205 * p.h; width: 0.17 * p.h; height: 0.09 * p.h; clip: true
                         Rectangle { width: 0.17 * p.h; height: 0.18 * p.h; radius: width / 2; color: "transparent"; border.color: p.accent; border.width: Math.max(1.5, 0.014 * p.h) }
                     }
-                    Rectangle { visible: p.outfit === 3 && p.pid % 3 !== 0; x: -0.05 * p.h; y: -0.125 * p.h; width: 0.05 * p.h; height: 0.065 * p.h; radius: 0.02 * p.h; color: p.accent }
+                    Rectangle { visible: p.outfit === 3 && !p.capOn; x: -0.05 * p.h; y: -0.125 * p.h; width: 0.05 * p.h; height: 0.065 * p.h; radius: 0.02 * p.h; color: p.accent }
                     Rectangle { x: 0.05 * p.h; y: -0.15 * p.h; width: 0.02 * p.h; height: 0.1 * p.h; radius: width / 2; color: p.rim; opacity: 0.65 }
                 }
                 // front arm (+ can / phone)
@@ -475,11 +480,11 @@ Item {
             Seg { x1: 0.16 * p.h; y1: -0.88 * p.h; x2: 0.25 * p.h; y2: -0.74 * p.h; w: 0.065 * p.h; color: Qt.darker(p.topCol, 1.1) }
             Seg { x1: 0.25 * p.h; y1: -0.74 * p.h; x2: 0.3 * p.h; y2: -0.61 * p.h; w: 0.055 * p.h; color: Qt.darker(p.topCol, 1.1) }
             Rectangle { x: 0.145 * p.h; y: -0.95 * p.h; width: 0.06 * p.h; height: 0.06 * p.h; color: Qt.darker(p.skin, 1.2) }   // neck
-            Rectangle { x: -0.18 * p.h; y: -0.93 * p.h; width: 0.12 * p.h; height: 0.2 * p.h; radius: 0.04 * p.h; rotation: -12; visible: p.pid % 2 === 0; color: Qt.darker(p.accent, 1.5) }   // backpack
+            Rectangle { x: -0.18 * p.h; y: -0.93 * p.h; width: 0.12 * p.h; height: 0.2 * p.h; radius: 0.04 * p.h; rotation: -12; visible: p.hh(27) % 2 === 0; color: Qt.darker(p.accent, 1.5) }   // backpack
             Rectangle { x: 0.28 * p.h; y: -0.66 * p.h; width: 0.05 * p.h; height: 0.05 * p.h; radius: width / 2; color: p.skin }   // hand
             Rectangle { x: 0.15 * p.h; y: -1.09 * p.h; width: 0.15 * p.h; height: 0.17 * p.h; radius: 0.075 * p.h; color: p.skin }
             Rectangle { x: 0.2 * p.h; y: -0.84 * p.h; width: 0.2 * p.h; height: 0.04 * p.h; radius: 0.02 * p.h; color: p.accent }   // scarf
-            Rectangle { x: 0.14 * p.h; y: -1.11 * p.h; width: 0.17 * p.h; height: 0.09 * p.h; radius: 0.045 * p.h; color: p.pid % 2 ? "#6fe0ff" : "#ff6fb5" }   // helmet
+            Rectangle { x: 0.14 * p.h; y: -1.11 * p.h; width: 0.17 * p.h; height: 0.09 * p.h; radius: 0.045 * p.h; color: p.hh(28) % 2 ? "#6fe0ff" : "#ff6fb5" }   // helmet
             Rectangle { x: 0.25 * p.h; y: -1.06 * p.h; width: 0.02 * p.h; height: 0.1 * p.h; radius: width / 2; color: p.rim; opacity: 0.65 }
             // front leg
             Seg { x1: p.hip[0]; y1: p.hip[1]; x2: p.legA ? p.legA.kx : 0; y2: p.legA ? p.legA.ky : 0; w: 0.1 * p.h; color: p.legCol }

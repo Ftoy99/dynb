@@ -155,7 +155,7 @@ function newAgent(c, id, cyclist, inside) {
     var a = { id: id, cyclist: cyclist, dir: r() < 0.5 ? -1 : 1, lane: cyclist ? 0.85 + r() * 0.15 : r(),
               speed: cyclist ? 0.06 + r() * 0.02 : 0.011 + r() * 0.007, x: 0, state: WALK,
               timer: 0, drink: false, decided: false, chatCd: 0, leanCd: 3 + r() * 8,
-              phase: r() * 6.28, face: 0, look: 0, tint: Math.floor(r() * 5),
+              phase: r() * 6.28, face: 0, look: 0, tint: Math.floor(r() * 5), style: Math.floor(r() * 1e9),
               run: false, dog: false, act: "", actT: 0, st: 0, ps: WALK, flash: 0 };
     a.face = a.dir;
     if (!cyclist) {
