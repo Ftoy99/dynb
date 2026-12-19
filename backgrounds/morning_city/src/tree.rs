@@ -9,10 +9,10 @@
 //! joint by how far its root limb has swayed from rest (15 blits for the tree).
 
 use super::{
-    util::{clamp, hexa, Cv, Rng},
+    util::{bake_image, clamp, hexa, Cv, Rng},
     Env,
 };
-use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
+use femtovg::{ImageId, Paint, Path};
 
 const SEED: u32 = 77;
 const SIZE: f32 = 1.0;
@@ -386,18 +386,14 @@ fn xf(pivot: (f32, f32), at: (f32, f32), deg: f32, q: (f32, f32)) -> (f32, f32) 
 fn bake_box(c: &mut Cv, bb: (f32, f32, f32, f32), f: impl FnOnce(&mut Cv)) -> Sprite {
     let (x0, y0) = ((bb.0).floor() - 2.0, (bb.1).floor() - 2.0);
     let (iw, ih) = (((bb.2 - x0 + 2.0) * BAKE_S).ceil(), ((bb.3 - y0 + 2.0) * BAKE_S).ceil());
-    let img = c
-        .create_image_empty(iw as usize, ih as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-        .expect("tree sprite");
-    c.set_render_target(RenderTarget::Image(img));
-    c.clear_rect(0, 0, iw as u32, ih as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-    c.save();
-    c.reset_transform();
-    c.scale(BAKE_S, BAKE_S);
-    c.translate(-x0, -y0);
-    f(c);
-    c.restore();
-    c.set_render_target(RenderTarget::Screen);
+    let img = bake_image(c, iw as u32, ih as u32, |c| {
+        c.save();
+        c.reset_transform();
+        c.scale(BAKE_S, BAKE_S);
+        c.translate(-x0, -y0);
+        f(c);
+        c.restore();
+    });
     Sprite { img, x0, y0, w: iw / BAKE_S, h: ih / BAKE_S }
 }
 

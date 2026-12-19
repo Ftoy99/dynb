@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use femtovg::{Color, ImageFlags, ImageId, LineCap, LineJoin, Paint, Path, PixelFormat, RenderTarget};
 
-use super::util::{Cv, Rng};
+use super::util::{paint_into, Cv, Rng};
 use super::Env;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -667,9 +667,7 @@ fn new_atlas(c: &mut Cv, pool: &mut Vec<(ImageId, u32, u32)>, a: &Agent, h: f32,
             (img, aw, ah)
         }
     };
-    c.set_render_target(RenderTarget::Image(img));
-    c.clear_rect(0, 0, iw, ih, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-    c.set_render_target(RenderTarget::Screen);
+    paint_into(c, img, |c| c.clear_rect(0, 0, iw, ih, Color::rgbaf(0.0, 0.0, 0.0, 0.0)));
     Atlas { img, key, iw: iw as f32, ih: ih as f32, cw, ch, ox, oy, done: 0 }
 }
 
@@ -680,16 +678,16 @@ fn bake_frame(c: &mut Cv, at: &mut Atlas, a: &Agent, h: f32, f: u32) {
     b.face = 1.0;
     b.bake = true;
     let (cx, cy) = ((f % COLS) as f32 * at.cw, (f / COLS) as f32 * at.ch);
-    c.set_render_target(RenderTarget::Image(at.img));
-    c.save();
-    c.reset_transform();
-    c.scissor(cx, cy, at.cw, at.ch);
-    c.translate(cx + at.ox, cy + at.oy);
-    AA.store(true, Relaxed);
-    draw_person(c, &b, h);
-    AA.store(false, Relaxed);
-    c.restore();
-    c.set_render_target(RenderTarget::Screen);
+    paint_into(c, at.img, |c| {
+        c.save();
+        c.reset_transform();
+        c.scissor(cx, cy, at.cw, at.ch);
+        c.translate(cx + at.ox, cy + at.oy);
+        AA.store(true, Relaxed);
+        draw_person(c, &b, h);
+        AA.store(false, Relaxed);
+        c.restore();
+    });
     at.done |= 1 << f;
 }
 

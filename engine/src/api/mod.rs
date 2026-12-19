@@ -212,6 +212,7 @@ impl World {
             self.prof[i] += t0.elapsed().as_secs_f64();
             after(c, i);
         }
+        util::drop_targets(c);
     }
 }
 

@@ -123,7 +123,7 @@ CPU, GPU and size. None are in the repo.
 - Every fill/stroke costs; per-shape fills add up fast. Count fills per frame.
 - Static things: paint into a `Cache` (one blit per frame). Invalidate on resize only.
 - Moving soft things (glows, smoke, lights): bake once (`bake_radial` or your own
-  offscreen image), then `blit_baked` each frame. Gradients per frame are slow.
+  offscreen image, made with `bake_image` so it takes no extra memory), then `blit_baked` each frame. Gradients per frame are slow.
 - Many small shapes with the same paint: one `Path` via `append_xf`, one fill.
 - Do not merge concave or overlapping paths into one fill: the stencil pass gets
   slower than separate fills.

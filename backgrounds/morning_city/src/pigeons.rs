@@ -3,10 +3,10 @@
 //! walkers, birds perch on the railing, small birds land on the tree.
 
 use super::{
-    util::{hexa, Cv, Rng},
+    util::{bake_image, hexa, paint_into, Cv, Rng},
     Env,
 };
-use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
+use femtovg::{ImageId, Paint, Path};
 
 #[derive(Clone, Copy, PartialEq)]
 enum St {
@@ -352,12 +352,7 @@ impl Pigeons {
         let (ox, oy) = ((-BOX.0 * u).ceil() + 1.0, (-BOX.1 * u).ceil() + 1.0);
         let (cw, ch) = (ox + (BOX.2 * u).ceil() + 1.0, oy + (BOX.3 * u).ceil() + 1.0);
         let (aw, ah) = (cw as u32 * ACOLS, ch as u32 * KINDS.div_ceil(ACOLS));
-        let img = c
-            .create_image_empty(aw as usize, ah as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-            .expect("bird atlas");
-        c.set_render_target(RenderTarget::Image(img));
-        c.clear_rect(0, 0, aw, ah, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-        c.set_render_target(RenderTarget::Screen);
+        let img = bake_image(c, aw, ah, |_| {});
         self.atlas = Some(Atlas { img, h, cw, ch, ox, oy, done: vec![false; KINDS as usize] });
     }
 }
@@ -391,13 +386,13 @@ fn blit_cell(c: &mut Cv, at: &mut Atlas, cell: u32, x: f32, y: f32, face: f32) {
         if flying {
             b.flap = (k - PECKS) as f32 / FLAPS as f32 * std::f32::consts::TAU;
         }
-        c.set_render_target(RenderTarget::Image(at.img));
-        c.save();
-        c.reset_transform();
-        c.scissor(cx, cy, at.cw, at.ch);
-        draw_bird(c, at.h, &b, cx + at.ox, cy + at.oy, flying);
-        c.restore();
-        c.set_render_target(RenderTarget::Screen);
+        paint_into(c, at.img, |c| {
+            c.save();
+            c.reset_transform();
+            c.scissor(cx, cy, at.cw, at.ch);
+            draw_bird(c, at.h, &b, cx + at.ox, cy + at.oy, flying);
+            c.restore();
+        });
         at.done[cell as usize] = true;
     }
     let (aw, ah) = (at.cw * ACOLS as f32, at.ch * KINDS.div_ceil(ACOLS) as f32);

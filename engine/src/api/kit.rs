@@ -37,8 +37,8 @@
 //!
 //! Measure with `ctl.sh bench <id>`.
 
-use super::util::Cv;
-use femtovg::{Color, DrawCommand, GlyphDrawCommands, ImageFlags, ImageId, Paint, Path, PixelFormat, Quad, RenderTarget};
+use super::util::{bake_image, paint_into, Cv};
+use femtovg::{Color, DrawCommand, GlyphDrawCommands, ImageId, Paint, Path, Quad};
 
 /// A rect inside an [`Atlas`], in atlas pixels.
 #[derive(Clone, Copy, Default)]
@@ -115,29 +115,23 @@ impl Atlas {
             c.delete_image(id);
         }
         let (w, h) = (self.maxw, (self.cy + self.row).max(1));
-        let id = c
-            .create_image_empty(w as usize, h as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-            .expect("atlas image");
-        c.set_render_target(RenderTarget::Image(id));
-        c.clear_rect(0, 0, w, h, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-        c.set_render_target(RenderTarget::Screen);
-        self.img = Some(id);
+        self.img = Some(bake_image(c, w, h, |_| {}));
         self.size = (w, h);
     }
     /// paint into `cell` (local coordinates: cell top-left = 0, 0); `clear` wipes it first
     pub fn paint(&self, c: &mut Cv, cell: Spr, clear: bool, f: impl FnOnce(&mut Cv)) {
         let Some(id) = self.img else { return };
-        c.set_render_target(RenderTarget::Image(id));
-        if clear {
-            c.clear_rect(cell.x as u32 - 1, cell.y as u32 - 1, cell.w as u32 + 2, cell.h as u32 + 2, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-        }
-        c.save();
-        c.reset_transform();
-        c.reset_scissor();
-        c.translate(cell.x, cell.y);
-        f(c);
-        c.restore();
-        c.set_render_target(RenderTarget::Screen);
+        paint_into(c, id, |c| {
+            if clear {
+                c.clear_rect(cell.x as u32 - 1, cell.y as u32 - 1, cell.w as u32 + 2, cell.h as u32 + 2, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+            }
+            c.save();
+            c.reset_transform();
+            c.reset_scissor();
+            c.translate(cell.x, cell.y);
+            f(c);
+            c.restore();
+        });
     }
     /// screen rect (x0, y0)-(x1, y1) showing `cell` (x1 < x0 mirrors)
     pub fn quad(&self, cell: Spr, x0: f32, y0: f32, x1: f32, y1: f32) -> Quad {
@@ -213,19 +207,14 @@ impl BoxCache {
             if let Some(id) = self.img.take() {
                 c.delete_image(id);
             }
-            let id = c
-                .create_image_empty(rect.2 as usize, rect.3 as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-                .expect("box cache image");
-            c.set_render_target(RenderTarget::Image(id));
-            c.clear_rect(0, 0, rect.2, rect.3, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-            c.save();
-            c.reset_transform();
-            c.reset_scissor();
-            c.translate(-x0 as f32, -y0 as f32);
-            paint(c);
-            c.restore();
-            c.set_render_target(RenderTarget::Screen);
-            self.img = Some(id);
+            self.img = Some(bake_image(c, rect.2, rect.3, |c| {
+                c.save();
+                c.reset_transform();
+                c.reset_scissor();
+                c.translate(-x0 as f32, -y0 as f32);
+                paint(c);
+                c.restore();
+            }));
             self.rect = rect;
             self.stale = false;
         }

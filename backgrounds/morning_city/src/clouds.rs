@@ -6,10 +6,10 @@
 //! a seamless W-periodic wrap.
 
 use super::{
-    util::{Cv, Rng},
+    util::{paint_into, Cv, Rng},
     Env, Part,
 };
-use femtovg::{Color, ImageFilter, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
+use femtovg::{Color, ImageFilter, ImageFlags, ImageId, Paint, Path, PixelFormat};
 
 /// bake resolution relative to screen pixels (bilinear upscale adds softness)
 const BAKE: f32 = 0.5;
@@ -124,63 +124,63 @@ fn bake(c: &mut Cv, r: &mut Rng, bw: f32, bh: f32, warm: f32) -> Option<ImageId>
         .ok()?;
     c.save();
     c.reset_transform();
-    c.set_render_target(RenderTarget::Image(id));
-    c.clear_rect(0, 0, iw as u32, ih as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-    let (w, h) = (iw, ih);
-    let mx = w * 0.5;
-    let base = h * 0.64; // flat-ish underside
-    let half = w * 0.40; // core half-width (wisps reach further)
-    // silhouette envelope: higher in the middle, with a couple of lumps
-    let (l1, l2) = (r.range(-0.6, 0.6), r.range(-0.7, 0.7));
-    let env = |u: f32| {
-        let m = (1.0 - u * u).max(0.0).powf(0.8);
-        m * (0.6 + 0.4 * (-(u - l1).powi(2) * 9.0).exp() + 0.3 * (-(u - l2).powi(2) * 16.0).exp())
-    };
-    let gauss = |r: &mut Rng| (r.next() + r.next() + r.next() - 1.5) / 1.5;
+    paint_into(c, id, |c| {
+        c.clear_rect(0, 0, iw as u32, ih as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+        let (w, h) = (iw, ih);
+        let mx = w * 0.5;
+        let base = h * 0.64; // flat-ish underside
+        let half = w * 0.40; // core half-width (wisps reach further)
+        // silhouette envelope: higher in the middle, with a couple of lumps
+        let (l1, l2) = (r.range(-0.6, 0.6), r.range(-0.7, 0.7));
+        let env = |u: f32| {
+            let m = (1.0 - u * u).max(0.0).powf(0.8);
+            m * (0.6 + 0.4 * (-(u - l1).powi(2) * 9.0).exp() + 0.3 * (-(u - l2).powi(2) * 16.0).exp())
+        };
+        let gauss = |r: &mut Rng| (r.next() + r.next() + r.next() - 1.5) / 1.5;
 
-    // body: lavender-rose, builds the soft mass
-    for _ in 0..70 {
-        let u = gauss(r);
-        let e = env(u);
-        let ry = h * (0.07 + 0.14 * e) * r.range(0.8, 1.2);
-        let rx = ry * r.range(2.6, 4.2);
-        let y = base - ry * 0.2 - r.next() * h * 0.28 * e;
-        let col = mix("#c4b2f0", "#dcb0e8", warm * 0.6 + r.next() * 0.3, 0.16);
-        blob(c, (w, h), mx + u * half, y, rx, ry, col);
-    }
-    // warm sunrise-lit underside: flat, pink, hugging the base
-    for _ in 0..34 {
-        let u = gauss(r) * 1.05;
-        let e = env(u.clamp(-1.0, 1.0));
-        let ry = h * (0.05 + 0.07 * e) * r.range(0.8, 1.2);
-        let rx = ry * r.range(4.5, 7.5);
-        let y = base + r.range(-0.7, 0.2) * ry;
-        let col = mix("#f6aade", "#ef9ad2", warm + r.next() * 0.3, 0.15 + 0.05 * warm);
-        blob(c, (w, h), mx + u * half, y, rx, ry, col);
-    }
-    // pale lavender/white tops
-    for _ in 0..46 {
-        let u = gauss(r) * 0.9;
-        let e = env(u);
-        let ry = h * (0.05 + 0.10 * e) * r.range(0.8, 1.2);
-        let rx = ry * r.range(1.8, 3.0);
-        let y = base - h * 0.14 - r.next() * h * 0.24 * e;
-        let col = mix("#f4eeff", "#fff1fa", warm + r.next() * 0.3, 0.13);
-        blob(c, (w, h), mx + u * half, y, rx, ry, col);
-    }
-    // a few long thin wisps trailing out of the bank near the base
-    let nw = 2 + (r.next() * 3.0) as usize;
-    for _ in 0..nw {
-        let cxw = mx + r.range(-0.2, 0.2) * w;
-        let len = (w * r.range(0.3, 0.46)).min(w * 0.49 - (cxw - mx).abs());
-        let y = base + r.range(-0.18, 0.12) * h;
-        let ry = h * r.range(0.018, 0.035);
-        let col = mix("#f6c2ec", "#f0aee0", warm + r.next() * 0.3, 0.42);
-        // two overlapping streaks for a slightly irregular taper
-        blob(c, (w, h), cxw, y, len, ry, col);
-        blob(c, (w, h), cxw + len * r.range(-0.25, 0.25), y - ry * 0.6, len * 0.6, ry * 1.3, col);
-    }
-    c.set_render_target(RenderTarget::Screen);
+        // body: lavender-rose, builds the soft mass
+        for _ in 0..70 {
+            let u = gauss(r);
+            let e = env(u);
+            let ry = h * (0.07 + 0.14 * e) * r.range(0.8, 1.2);
+            let rx = ry * r.range(2.6, 4.2);
+            let y = base - ry * 0.2 - r.next() * h * 0.28 * e;
+            let col = mix("#c4b2f0", "#dcb0e8", warm * 0.6 + r.next() * 0.3, 0.16);
+            blob(c, (w, h), mx + u * half, y, rx, ry, col);
+        }
+        // warm sunrise-lit underside: flat, pink, hugging the base
+        for _ in 0..34 {
+            let u = gauss(r) * 1.05;
+            let e = env(u.clamp(-1.0, 1.0));
+            let ry = h * (0.05 + 0.07 * e) * r.range(0.8, 1.2);
+            let rx = ry * r.range(4.5, 7.5);
+            let y = base + r.range(-0.7, 0.2) * ry;
+            let col = mix("#f6aade", "#ef9ad2", warm + r.next() * 0.3, 0.15 + 0.05 * warm);
+            blob(c, (w, h), mx + u * half, y, rx, ry, col);
+        }
+        // pale lavender/white tops
+        for _ in 0..46 {
+            let u = gauss(r) * 0.9;
+            let e = env(u);
+            let ry = h * (0.05 + 0.10 * e) * r.range(0.8, 1.2);
+            let rx = ry * r.range(1.8, 3.0);
+            let y = base - h * 0.14 - r.next() * h * 0.24 * e;
+            let col = mix("#f4eeff", "#fff1fa", warm + r.next() * 0.3, 0.13);
+            blob(c, (w, h), mx + u * half, y, rx, ry, col);
+        }
+        // a few long thin wisps trailing out of the bank near the base
+        let nw = 2 + (r.next() * 3.0) as usize;
+        for _ in 0..nw {
+            let cxw = mx + r.range(-0.2, 0.2) * w;
+            let len = (w * r.range(0.3, 0.46)).min(w * 0.49 - (cxw - mx).abs());
+            let y = base + r.range(-0.18, 0.12) * h;
+            let ry = h * r.range(0.018, 0.035);
+            let col = mix("#f6c2ec", "#f0aee0", warm + r.next() * 0.3, 0.42);
+            // two overlapping streaks for a slightly irregular taper
+            blob(c, (w, h), cxw, y, len, ry, col);
+            blob(c, (w, h), cxw + len * r.range(-0.25, 0.25), y - ry * 0.6, len * 0.6, ry * 1.3, col);
+        }
+    });
     c.restore();
     // a light blur washes out the gradient dither pattern that the many
     // overlapping low-alpha puffs accumulate, and softens everything a bit more
