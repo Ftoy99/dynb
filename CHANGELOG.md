@@ -9,6 +9,9 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 - Engine: backgrounds can draw with their own GLES 3 shaders (`Part::backdrop`, `api::gl`).
 - Benchmark suite: `ctl.sh bench-all` measures every background offscreen (CPU and GPU time per part, worst frames, memory, start time), keeps a local history and writes an HTML report. `bench-baseline` and `bench-check` find regressions; `bench-report` and `bench-copy all` show the last results.
 
+### Fixed
+- Rare crash after hours of running: the random generator could return exactly 1.0 and pick an item one past the end of a list.
+
 ### Changed
 - `ctl.sh bench ID` uses the new suite: GPU time and worst frame added, and one-time painting at the start no longer counts, so its numbers are lower than before.
 

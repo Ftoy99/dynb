@@ -12,8 +12,10 @@ impl Rng {
     pub fn new(seed: u32) -> Self {
         Rng(if seed == 0 { 1 } else { seed })
     }
+    /// uniform in [0, 1). The largest f64 values round up to 1.0 as f32, which would put
+    /// `(next() * len) as usize` one past the end.
     pub fn next(&mut self) -> f32 {
-        self.next_f64() as f32
+        (self.next_f64() as f32).min(1.0 - f32::EPSILON / 2.0)
     }
     pub fn next_f64(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x6D2B79F5);
@@ -204,5 +206,14 @@ pub fn append_xf(dst: &mut Path, src: &Path, m: Xf) {
             Verb::Hole => dst.solidity(femtovg::Solidity::Hole),
             Verb::Close => dst.close(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn next_stays_below_one() {
+        let v = super::Rng::new(52078625).next(); // the draw that used to round up to 1.0
+        assert!(v > 0.9999 && v < 1.0);
     }
 }
