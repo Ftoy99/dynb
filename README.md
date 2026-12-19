@@ -156,7 +156,7 @@ Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh mi
 | <img src="docs/media/space.gif" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.7 ms/frame |
 | <img src="docs/media/opal.gif" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds slowly flowing into each other under drifting, twinkling specks. GPU shader. | ~0.1 ms/frame, the lightest |
 
-Cost is CPU time per frame at 2560x1440 (`ctl.sh bench`); both run well under 10 % of one core at 60 fps.
+Cost is CPU time per frame at 2560x1440 (`ctl.sh bench`); all run well under 10 % of one core at 60 fps.
 
 ### Get more
 
