@@ -13,5 +13,7 @@ void main() {
     float wide = 9.0 + 9.0 * max(s, 0.0);
     float arm = cos(off * 2.2 / wide) * exp(-off * off / (wide * wide)) * smoothstep(-0.6, 0.7, s) * smoothstep(2.1, 0.5, s);
     float bow = sin((r - k.x) * 0.22) * exp(-max(r - k.x, 0.0) / 24.0) * max(dot(n, along), 0.0);
-    o = vec4((n * rim) + (side * sign(c) * arm * 0.12 + n * bow * 0.20) * run, 0.0, 0.0);
+    // level in the middle: the pad reads its tilt there, and n flips at the centre
+    float edge = smoothstep(0.3, 0.9, r / k.x);
+    o = vec4((n * rim) + (side * sign(c) * arm * 0.12 + n * bow * 0.20) * run, 0.0, 0.0) * edge;
 }

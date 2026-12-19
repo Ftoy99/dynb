@@ -5,7 +5,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 ## [Unreleased]
 
 ### Added
-- Koi Pond, the new default background: a koi school, lily pads, frogs and a colourful reef, with the night sky mirrored in the water, paper lanterns, and a pond that freezes over in winter.
+- Koi Pond, the new default background: a koi school, lily pads, frogs and a reef at night, with the starry sky mirrored in the water, paper lanterns, and a pond that freezes over in winter.
 - Engine: scene clock for day and night and seasons (`Env::hour`, `Env::year`); `--hour H` holds the time of day.
 - Opal background: pastel liquid marble with drifting specks, drawn by a GPU shader. The lightest one.
 - Engine: backgrounds can draw with their own GLES 3 shaders (`Part::backdrop`, `api::gl`).

@@ -366,7 +366,7 @@ impl Part for Koi {
         self.reef.set_width(env.w / env.s);
     }
     fn step(&mut self, env: &mut Env, dt: f32) {
-        self.pond.sky = sim::Sky::at(env.hour, env.year);
+        self.pond.sky = sim::Sky::at(HOUR, env.year);
         self.pond.step(dt, env.wind);
         self.reef.step(dt);
         self.stars.step(dt, self.pond.sky.night, self.pond.sky.snow);
@@ -525,6 +525,9 @@ impl Part for Koi {
         true
     }
 }
+
+/// always night here; `env.hour` instead gives days with sunrise and sunset
+const HOUR: f32 = 23.0;
 
 pub fn world(cfg: &Config, w: f32, h: f32) -> World {
     let koi = Koi { pond: Pond::new(w * H / h), reef: reef::Reef::new(w * H / h), stars: sky::Sky::new(), gpu: None, sized: None };

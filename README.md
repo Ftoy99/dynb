@@ -21,7 +21,7 @@ DynB = **Dyn**amic **B**ackgrounds: animated live wallpapers for Hyprland and Wa
 
 ## Features
 
-- **Living koi pond.** Koi Pond, the default background: koi that school, rise to feed and leap, drifting lily pads, a reef, day and night with the stars mirrored in the water, and four seasons.
+- **Living koi pond.** Koi Pond, the default background: koi that school, rise to feed and leap, drifting lily pads, a reef, paper lanterns, the night sky mirrored in the water, and four seasons.
 - **Live city simulation.** Morning City: a violet, blue and pink sunrise over an alien city, with commuters, a train, skyways, drones, bird flocks, steam, lamps and petals, all moving on their own.
 - **Satellite mesh.** A network of satellites crosses the sky and links up overhead.
 - **Rocket launches.** Every so often a rocket lifts off from the edge of the city.
@@ -153,7 +153,7 @@ Coming from an older checkout (the `app/` and `presets/` layout)? Run `ctl.sh mi
 
 | | Background | What you see | Cost |
 |---|---|---|---|
-| <img src="docs/media/koi_pond.gif" width="320"> | **Koi Pond** (default) | A pond from above: a koi school, lily pads, frogs and a colourful reef. Day turns to a starry night mirrored in the water, with paper lanterns, shooting stars and a Milky Way that slowly turns; seasons pass and winter freezes it over. GPU shaders. | ~0.1 ms/frame |
+| <img src="docs/media/koi_pond.gif" width="320"> | **Koi Pond** (default) | A pond at night from above: a koi school, lily pads, frogs and a reef. The starry sky is mirrored in the water, with paper lanterns, shooting stars and a Milky Way that slowly turns; seasons pass and winter freezes it over. GPU shaders. | ~0.1 ms/frame |
 | <img src="docs/media/morning_city.gif" width="320"> | **Morning City** | Violet sunrise over an alien city: commuters, cyclists, a train, skyways, drones, bird flocks, rocket launches, a satellite mesh, lamps, petals and wind. | ~0.4 ms/frame |
 | <img src="docs/media/space.gif" width="320"> | **Space** | Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora, an observatory with a laser guide star. | ~0.3 ms/frame |
 | <img src="docs/media/opal.gif" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds slowly flowing into each other under drifting, twinkling specks. GPU shader. | ~0.01 ms/frame, the lightest |
