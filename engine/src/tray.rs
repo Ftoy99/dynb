@@ -70,7 +70,9 @@ pub fn installed_presets() -> Vec<(String, String)> {
     let mut v = vec![];
     for &(id, name, _) in crate::backgrounds::ALL {
         let local = !index.contains(&format!("\"{id}\""));
-        if id == crate::backgrounds::DEFAULT || installed.contains(&id) || local {
+        // package install (.system): every built-in background is installed
+        let sys = repo_dir().join(".system").exists();
+        if sys || id == crate::backgrounds::DEFAULT || installed.contains(&id) || local {
             let label = if local { format!("{name} (local)") } else { name.to_string() };
             v.push((id.to_string(), label));
         }

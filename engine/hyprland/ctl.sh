@@ -83,8 +83,15 @@ shot() {
 valid_id() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "bad id \"$1\" (letters, digits, _ and - only)"; }
 is_sparse() { [ "$(git -C "$repo" config --bool core.sparseCheckout 2>/dev/null)" = true ]; }
 tracked() { git -C "$repo" cat-file -e "HEAD:backgrounds/$1/manifest.json" 2>/dev/null; }
-present() { [ -f "$bgdir/$1/manifest.json" ] && [ -f "$bgdir/$1/src/mod.rs" ]; }
-installed_ids() { printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } | awk 'NF && !s[$0]++'; }
+present() { [ -f "$bgdir/$1/manifest.json" ] && { system || [ -f "$bgdir/$1/src/mod.rs" ]; }; }
+# package install (AUR etc.): read-only tree marked by .system, every background built in,
+# updates come from the package manager
+system() { [ -f "$repo/.system" ]; }
+pkg_only() { system && { note "DynB is installed by your package manager: all backgrounds are included. Update with it (for example: yay -Syu dynb-git)."; exit 1; }; return 0; }
+installed_ids() {
+  if system; then ls "$bgdir" | while read -r d; do [ -f "$bgdir/$d/manifest.json" ] && echo "$d"; done; return; fi
+  printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } | awk 'NF && !s[$0]++'
+}
 save_installed() { setkey PRESETS "$(printf '%s\n' "$@" | awk 'NF && !s[$0]++' | paste -sd,)"; . "$conf"; }
 # cone mode: engine/ + backgrounds/<installed>/ (root files and backgrounds/index.json come with it)
 sparse_dirs() { echo engine; installed_ids | sed 's#^#backgrounds/#'; }
@@ -92,6 +99,7 @@ sparse_dirs() { echo engine; installed_ids | sed 's#^#backgrounds/#'; }
 apply_sparse() { git -C "$repo" sparse-checkout set --cone $(sparse_dirs); }
 
 migrate() {
+  system && return 0
   git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git checkout, nothing to do"; touch "$cache/migrated"; return 0; }
   # leftovers of the old layout (app/ build dir, no tracked files left in it)
   if [ -d "$repo/app" ] && [ -z "$(git -C "$repo" ls-files app hyprland)" ]; then
@@ -114,6 +122,7 @@ full() {
 }
 
 install_bg() {
+  pkg_only
   local id="$1" br
   valid_id "$id"
   if present "$id" && ! tracked "$id"; then echo "$id is a local folder, already built in"; return 0; fi
@@ -133,6 +142,7 @@ install_bg() {
   note "installed $id"
 }
 remove_bg() {
+  pkg_only
   local id="$1" cur="$PRESET"
   valid_id "$id"
   [ "$id" = "$DEFAULT_BG" ] && die "$id is the default background, it cannot be removed"
@@ -255,6 +265,7 @@ check() {
 # release: check out the newest release tag (detached; the sparse set stays);
 # CHANNEL=main: fast-forward main. Rebuild + restart either way.
 update() {
+  pkg_only
   local tag cur
   if [ "$CHANNEL" = main ]; then
     git -C "$repo" checkout -q main 2>/dev/null

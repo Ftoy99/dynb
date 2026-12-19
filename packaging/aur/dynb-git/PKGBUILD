@@ -1,0 +1,62 @@
+# Maintainer: Ftoy99 <https://github.com/Ftoy99>
+pkgname=dynb-git
+_pkgname=dynb
+pkgver=1.0.0.r0.g0000000
+pkgrel=1
+pkgdesc="DynB: Dynamic Backgrounds, animated live wallpapers for Hyprland and wlroots compositors"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Ftoy99/dynb"
+license=('MIT')
+depends=('wayland' 'libxkbcommon' 'libglvnd' 'dbus' 'fontconfig' 'bash' 'python' 'curl')
+makedepends=('cargo' 'git')
+optdepends=('wl-clipboard: copy benchmark results'
+            'libnotify: desktop notifications'
+            'waybar: tray icon host (or any StatusNotifierItem tray)')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+options=('!lto')
+source=("$_pkgname::git+https://github.com/Ftoy99/dynb.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+prepare() {
+  cd "$_pkgname/engine"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname/engine"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release --workspace
+}
+
+package() {
+  cd "$_pkgname"
+  local root="$pkgdir/usr/lib/$_pkgname"
+  # same layout as the release tarball: ctl.sh/run.sh find everything relative to themselves
+  install -Dm755 engine/target/release/dynb engine/target/release/dynb-store -t "$root/engine/target/release/"
+  install -Dm755 engine/hyprland/run.sh engine/hyprland/ctl.sh -t "$root/engine/hyprland/"
+  install -Dm644 engine/tools/cpu.py -t "$root/engine/tools/"
+  install -Dm644 engine/Cargo.toml -t "$root/engine/"
+  install -Dm644 backgrounds/index.json -t "$root/backgrounds/"
+  for d in backgrounds/*/; do
+    [ -f "$d/manifest.json" ] || continue
+    install -Dm644 "$d/manifest.json" "$d/preview.png" -t "$root/$d"
+  done
+  # marks a package install: no self-update, every background built in
+  touch "$root/.system"
+
+  install -d "$pkgdir/usr/bin"
+  printf '#!/bin/sh\nexec /usr/lib/%s/engine/hyprland/run.sh "$@"\n' "$_pkgname" > "$pkgdir/usr/bin/dynb"
+  printf '#!/bin/sh\nexec /usr/lib/%s/engine/hyprland/ctl.sh "$@"\n' "$_pkgname" > "$pkgdir/usr/bin/dynb-ctl"
+  chmod 755 "$pkgdir/usr/bin/dynb" "$pkgdir/usr/bin/dynb-ctl"
+  ln -s "/usr/lib/$_pkgname/engine/target/release/dynb-store" "$pkgdir/usr/bin/dynb-store"
+
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

@@ -109,6 +109,18 @@ fn set_setting(key: &str, val: &str) {
 
 fn installed() -> Vec<String> {
     let mut v = vec![DEFAULT_PRESET.to_string()];
+    // package install (.system): every shipped background is installed
+    if repo_dir().join(".system").exists() {
+        if let Ok(rd) = std::fs::read_dir(repo_dir().join("backgrounds")) {
+            for e in rd.flatten() {
+                let id = e.file_name().to_string_lossy().to_string();
+                if e.path().join("manifest.json").is_file() && !v.contains(&id) {
+                    v.push(id);
+                }
+            }
+        }
+        return v;
+    }
     for p in get_setting("PRESETS").unwrap_or_default().trim_matches(|c| c == '"' || c == '\'').split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()) {
         let p = p.trim();
         if !p.is_empty() && !v.iter().any(|x| x == p) {
