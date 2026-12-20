@@ -105,7 +105,7 @@ hl.on("hyprland.start", function()
 end)
 ```
 
-If another wallpaper program (hyprpaper, swww) also starts at login, the one that starts last is drawn on top. Start DynB a few seconds later, with this command in place of the plain path:
+If another wallpaper program (hyprpaper, swww) also starts at login, the one that starts last is drawn on top. Launched in the same block, the other one often wins and covers DynB (seen at a real login with hyprpaper). Use the delayed command by default whenever such a program starts at login, in place of the plain path:
 
 ```sh
 bash -c "sleep 3; exec $HOME/dynb/engine/hyprland/run.sh"
