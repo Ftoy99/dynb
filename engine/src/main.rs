@@ -64,14 +64,25 @@ fn started(pid: &str) -> Option<u64> {
     s[s.rfind(')')? + 2..].split(' ').nth(19)?.parse().ok()
 }
 
+/// run by a lock screen (swaylock-plugin hands over WAYLAND_SOCKET): not the desktop wallpaper
+fn nested(pid: &str) -> bool {
+    let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    env.split(|&b| b == 0).any(|v| v.starts_with(b"WAYLAND_SOCKET="))
+}
+
 /// stop wallpapers started before this one; newer ones win, so quick restarts can't kill each other
 fn retire_others() {
+    // a lock screen's dynb and the desktop's live side by side: neither retires the other
+    if nested("self") {
+        return;
+    }
     let me = (started("self"), std::process::id() as i32);
     let Ok(dir) = std::fs::read_dir("/proc") else { return };
     for e in dir.flatten() {
         let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
         if (started(&pid.to_string()), pid) >= me
             || std::fs::read_to_string(e.path().join("comm")).map_or(true, |c| c.trim() != "dynb")
+            || nested(&pid.to_string())
         {
             continue;
         }
