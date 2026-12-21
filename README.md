@@ -10,6 +10,7 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 [![License: MIT](https://img.shields.io/github/license/Ftoy99/dynb)](LICENSE)
 [![Platform: Hyprland / Wayland](https://img.shields.io/badge/platform-Hyprland%20%7C%20Wayland-7b5cff)](#requirements)
 [![CI](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml)
+[![GitHub stars](https://img.shields.io/github/stars/Ftoy99/dynb?style=social)](https://github.com/Ftoy99/dynb/stargazers)
 
 ![Koi Pond, the default background, animated](docs/media/koi_pond.webp)
 
@@ -18,6 +19,8 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 [Store](#store) ·
 [Download](https://github.com/Ftoy99/dynb/releases/latest) ·
 [Changelog](CHANGELOG.md)
+
+<sub>⭐ <b>Enjoying DynB?</b> <a href="https://github.com/Ftoy99/dynb">Star it on GitHub</a>: it is free, takes a second, and helps other people find it.</sub>
 
 </div>
 
@@ -189,6 +192,24 @@ To optimise, paste the copied table into an AI assistant together with the backg
 ## Contributing and releasing
 
 Contributions, issues and ideas are welcome: new backgrounds, engine speed-ups, bug reports, or just a wish for a scene. [Open an issue](https://github.com/Ftoy99/dynb/issues/new) or a pull request. CI builds every push and pull request to `main`. New backgrounds: [backgrounds/README.md](backgrounds/README.md). Cutting a version: [RELEASING.md](RELEASING.md). Notes for AI agents: [AGENTS.md](AGENTS.md).
+
+<div align="center">
+
+## ⭐ Star DynB
+
+DynB is free and made in spare time. A star is the easiest way to say thanks:<br>
+it helps other Hyprland users find it, and it keeps new backgrounds coming.
+
+[![Star DynB on GitHub](https://img.shields.io/github/stars/Ftoy99/dynb?style=for-the-badge&logo=github&label=Star%20DynB&color=7b5cff)](https://github.com/Ftoy99/dynb/stargazers)
+
+<a href="https://star-history.com/#Ftoy99/dynb&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Ftoy99/dynb&type=Date&theme=dark">
+    <img alt="DynB stars over time" src="https://api.star-history.com/svg?repos=Ftoy99/dynb&type=Date" width="600">
+  </picture>
+</a>
+
+</div>
 
 ## License
 
