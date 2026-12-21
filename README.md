@@ -196,7 +196,7 @@ Contributions, issues and ideas are welcome: new backgrounds, engine speed-ups, 
 
 ## ⭐ Star DynB
 
-DynB is free and made in spare time. A star is the easiest way to say thanks:<br>
+DynB is free and made in spare time and "spare tokens". A star is the easiest way to say thanks:<br>
 it helps other Hyprland users find it, and it keeps new backgrounds coming.
 
 [![Star DynB on GitHub](https://img.shields.io/badge/%E2%AD%90%20Star%20DynB-on%20GitHub-7b5cff?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ftoy99/dynb)
