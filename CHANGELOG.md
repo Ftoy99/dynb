@@ -4,6 +4,12 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Changed
+- Switching background, installing one and updating DynB no longer blank the screen: the new wallpaper takes over once it is drawn, and if it fails to start the old one keeps running.
+- Morning City: 14% less CPU, 20% less GPU and 12% less video memory per frame, with the same look (2560x1440).
+- Space: about half the CPU per frame and 69% fewer GL draws.
+- Koi Pond: 12 MB less video memory outside winter.
+
 ## [1.1.1] - 2026-12-19
 
 ### Added

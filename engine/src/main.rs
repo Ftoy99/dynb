@@ -57,6 +57,24 @@ extern "C" fn on_usr1(_: libc::c_int) {
     tray::poke();
 }
 
+/// Stop the wallpaper this one replaces (ctl.sh restart, use, update), once this one is on
+/// screen: no blank frame between them, and a new one that fails to start leaves the old running.
+fn retire_others() {
+    let me = std::process::id();
+    let Ok(dir) = std::fs::read_dir("/proc") else { return };
+    for e in dir.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
+        if pid as u32 == me || std::fs::read_to_string(e.path().join("comm")).map_or(true, |c| c.trim() != "dynb") {
+            continue;
+        }
+        // offscreen runs and windows are not wallpapers
+        let cmd = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+        if !cmd.split(|&b| b == 0).any(|a| matches!(a, b"--bench" | b"--shot" | b"--window")) {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+    }
+}
+
 fn write_state(paused: bool) {
     let d = shared::runtime_dir();
     let _ = std::fs::create_dir_all(&d);
@@ -681,6 +699,7 @@ fn main() {
     let mut log_t = Instant::now();
     let mut log_frames: Vec<u32> = vec![];
     let mut trims = 0;
+    let mut handoff = !cfg.window;
     let publish = Duration::from_secs(3);
     while !app.exit && !sh.quit.load(Relaxed) {
         // pause toggle: from SIGUSR1 (ctl.sh) or the tray
@@ -745,6 +764,10 @@ fn main() {
             if next < now {
                 next = now + period; // fell behind (or was hidden): don't burst
             }
+        }
+        if handoff && (start.elapsed() > publish || app.screens.iter().all(|s| s.frames > 0)) {
+            handoff = false;
+            retire_others();
         }
         let el = pub_t.elapsed();
         if el >= publish {

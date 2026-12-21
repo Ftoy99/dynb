@@ -6,7 +6,6 @@ engine="$(dirname "$here")"; repo="$(dirname "$engine")"
 logdir="${XDG_RUNTIME_DIR:-/tmp}/dynb"; mkdir -p "$logdir"
 conf="$HOME/.config/dynb/settings"
 [ -f "$conf" ] && . "$conf"
-pkill -x dynb 2>/dev/null
 bin="${DYNB_TARGET:-$engine/target}/release/dynb"
 # rebuild (wallpaper + dynb-store) when the binary is missing or older than any source
 "$here/ctl.sh" build --if-stale
