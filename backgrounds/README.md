@@ -38,9 +38,9 @@ Pull requests with new backgrounds are welcome. Checklist:
 - [ ] Only `backgrounds/<id>/` and `backgrounds/index.json` changed.
 - [ ] `manifest.json` filled in (`name`, `description`, `author`, `version` `0.1.0` or higher, `min_dynb`, `default: false`).
 - [ ] `preview.png` from `ctl.sh thumb <id>`, 640x360, under 150 KB.
-- [ ] `ctl.sh bench <id>` under ~1.5 ms/frame at 2560x1440; table in the PR description.
+- [ ] `ctl.sh bench <id>` under 1 ms/frame at 2560x1440 (aim 0.3); table in the PR description.
 - [ ] Builds with no warnings (`cargo build --release` in `engine/`).
-- [ ] Original work: no assets from other games, films, brands or people; no network calls.
+- [ ] Original work: no assets from other games, films, brands or people; no network calls; no new crates.
 - [ ] Deterministic: use `Rng` with a fixed seed, so screenshots and benchmarks repeat (each
       further monitor gets its own variation; look at it with `dynb --screen 1 --shot ...`).
 
@@ -84,8 +84,8 @@ a static `Cache` layer + one batched sprite layer.
   do not build a new paint per item.
 - No per-frame paths with many points, no per-frame gradients (`radial_gradient`): bake
   them (`paint_puff`, `bake_radial`).
-- Trust the numbers, not the guess: see Benchmarking. A part over ~0.05 ms is worth
-  a look; compare before/after shots. `DYNB_PROF=2 dynb --preset <id> --shot x.png 40
+- Trust the numbers, not the guess: see Benchmarking, and run `bench-check <id>` after every
+  change. A part over ~0.05 ms is worth a look; compare before/after shots. `DYNB_PROF=2 dynb --preset <id> --shot x.png 40
   2560x1440` prints every GL counter per part.
 
 ## Benchmarking
@@ -117,19 +117,16 @@ Numbers depend on the machine, so history and baseline stay on yours, in
 `~/.local/state/dynb/bench/` (no names or paths in them), and are only compared for the same
 CPU, GPU and size. None are in the repo.
 
-## Perf rules
+## More perf rules
 
 - Every fill/stroke costs; per-shape fills add up fast. Count fills per frame.
-- Static things: paint into a `Cache` (one blit per frame). Invalidate on resize only.
-- Moving soft things (glows, smoke, lights): bake once (`bake_radial` or your own
-  offscreen image, made with `bake_image` so it takes no extra memory), then `blit_baked` each frame. Gradients per frame are slow.
+- Your own baked soft sprite: make the offscreen image with `bake_image` so it takes no extra memory.
 - Many small shapes with the same paint: one `Path`, one fill. A path of
   several contours is still stencil-filled at about 2 GL draws per contour: past a dozen
   shapes, use an `Atlas` instead.
 - Do not merge concave or overlapping paths into one fill: the stencil pass gets
   slower than separate fills.
 - Keep `step` cheap (no allocation per frame); `draw` should not change state.
-- Check with `ctl.sh bench-check <id>` after a change (baseline first, see Benchmarking).
 
 ## Speeding up a background
 

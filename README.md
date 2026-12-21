@@ -154,11 +154,7 @@ Settings live in `~/.config/dynb/settings`.
 
 DynB updates only from official releases, never from `main`. DynB (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it verifies that the tag is signed with the DynB release key, checks it out, rebuilds and restarts. A prebuilt install downloads the new tarball instead, checks its signature and that it runs on your system, then replaces its files: no Rust needed. Anything with a bad signature is refused. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
 
-Versions are `X.Y.Z`:
-
-- `v1.0.0` is the first release.
-- Fixes bump the last number: `v1.0.1`.
-- New features or larger changes bump the middle: `v1.1.0`.
+Versions are `X.Y.Z`: fixes bump the last number, new features the middle one ([RELEASING.md](RELEASING.md)).
 
 ## Make your own background
 
@@ -167,36 +163,25 @@ Versions are `X.Y.Z`:
 
 ### Share it
 
-Anyone can add a background; each one is a self-contained folder, and the engine picks it up at build time.
-
-1. Fork the repo and clone your fork.
-2. `engine/hyprland/ctl.sh new <id> "<Name>"`: `<id>` is lowercase letters, digits and `_`.
-3. Write your parts in `backgrounds/<id>/src/` (API and perf rules: [backgrounds/README.md](backgrounds/README.md)). Check it with `ctl.sh preview <id>` and `ctl.sh use <id>`.
-4. `ctl.sh bench <id>`: keep it under ~1 ms/frame at 2560x1440 (Morning City's level).
-5. `ctl.sh thumb <id>` (store preview, under 150 KB) and `ctl.sh index` (store catalogue).
-6. Open a pull request that touches only `backgrounds/<id>/` and `backgrounds/index.json`. Put the benchmark table (`ctl.sh bench-copy`) and a screenshot in the description.
-
-Rules: original art only (no copied games, logos or brands), no network access, no new crate dependencies without asking in an issue first.
+Each background is a self-contained folder that the engine picks up at build time. Fork the repo, create yours with `ctl.sh new <id> "<Name>"` (`<id>`: lowercase letters, digits, `_`), then follow the checklist in [backgrounds/README.md](backgrounds/README.md#contributing) and open a pull request with the benchmark table (`ctl.sh bench-copy`) and a screenshot in the description. Original art only, no network access, no new crate dependencies without asking in an issue first.
 
 ## Performance and benchmark
 
 ```sh
-ctl.sh bench 20      # measure for 20 s (read-only)
-ctl.sh bench-copy    # copy the result to the clipboard as a Markdown table
-ctl.sh bench-all     # every background, offscreen: CPU, GPU, memory, cost per part, history
+ctl.sh bench 20      # the running wallpaper for 20 s (read-only)
+ctl.sh bench-copy    # copy the result as a Markdown table
+ctl.sh bench-all     # every background offscreen, about 2 s each; writes a report page (path printed last)
 ```
 
-`bench-all` takes about 2 s per background, does not touch the running wallpaper, and writes a report page (its path is printed last). How to read it and use it while optimising: [backgrounds/README.md](backgrounds/README.md#benchmarking).
+`bench-all` does not touch the running wallpaper; how to read it: [backgrounds/README.md](backgrounds/README.md#benchmarking). The DynB window has the same benchmark (Run benchmark, Copy result): CPU (% of one core), RAM, drawn fps and the cost of each scene part per frame. A history line goes to `~/.local/state/dynb/bench.log`.
 
-The DynB window has the same benchmark (Run benchmark, Copy result). The result has CPU (% of one core), RAM, drawn fps and the cost of each scene part per frame. A history line goes to `~/.local/state/dynb/bench.log`.
-
-To optimise, paste the copied table into an AI assistant together with the background's `src/`, for example: "Here is my DynB benchmark. Which parts cost the most, and how can I make them cheaper without changing the look?" Lowering the FPS cap is the quickest win.
+To optimise, paste the copied table into an AI assistant together with the background's `src/`. Lowering the FPS cap is the quickest win.
 
 ## Requirements
 
 - Hyprland, or another wlroots-based Wayland compositor with `wlr-layer-shell`
 - A GPU with OpenGL ES 2/3 (EGL)
-- Rust toolchain (stable `cargo`), to build
+- Rust toolchain (stable `cargo`), to build from source (not needed for a prebuilt release)
 - `git`, `curl`, `ssh-keygen` (openssh, verifies updates)
 - `wl-clipboard` (benchmark copy), `libnotify` (`notify-send`)
 - A system tray host (for example Waybar's tray module) for the tray icon
