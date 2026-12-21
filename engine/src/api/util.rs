@@ -82,11 +82,55 @@ pub fn fill_circle(c: &mut Cv, x: f32, y: f32, r: f32, col: Color) {
     p.circle(x, y, r);
     c.fill_path(&p, &Paint::color(col));
 }
+/// filled rounded rect (femtovg shrinks `r` to what fits)
+pub fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: Color) {
+    let mut p = Path::new();
+    p.rounded_rect(x, y, w, h, r);
+    c.fill_path(&p, &Paint::color(col));
+}
+/// straight line, one GL draw (no stencil pass: a single segment never overlaps itself)
 pub fn line(c: &mut Cv, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Color) {
     let mut p = Path::new();
     p.move_to(x0, y0);
     p.line_to(x1, y1);
-    c.stroke_path(&p, &Paint::color(col).with_line_width(width));
+    c.stroke_path(&p, &Paint::color(col).with_line_width(width).with_stencil_strokes(false));
+}
+thread_local! {
+    /// (image, its paint handle) of this frame, see `paint_into`
+    static TARGETS: std::cell::RefCell<Vec<(ImageId, ImageId)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// Run `paint` with image `id` as the render target, then go back to the screen.
+/// femtovg gives every target a stencil buffer and keeps it as long as the image, which
+/// doubles the memory of a baked sprite. So paint through a second handle to the same
+/// texture, dropped after the frame: that frees the stencil, not the pixels.
+/// For an image repainted all the time, `set_render_target` is cheaper.
+pub fn paint_into(c: &mut Cv, id: ImageId, paint: impl FnOnce(&mut Cv)) {
+    let known = TARGETS.with_borrow(|t| t.iter().find(|t| t.0 == id).map(|t| t.1));
+    let target = known.unwrap_or_else(|| {
+        let info = c.image_info(id).expect("image info");
+        let tex = c.get_native_texture(id).expect("image texture");
+        let target = c.create_image_from_native_texture(tex, info).expect("paint target");
+        TARGETS.with_borrow_mut(|t| t.push((id, target)));
+        target
+    });
+    c.set_render_target(RenderTarget::Image(target));
+    paint(c);
+    c.set_render_target(RenderTarget::Screen);
+}
+/// Frame drawn: drop the handles of `paint_into` (femtovg does it at the next flush).
+pub(super) fn drop_targets(c: &mut Cv) {
+    TARGETS.with_borrow_mut(|t| t.drain(..).for_each(|t| c.delete_image(t.1)));
+}
+/// New transparent `w` x `h` image with `paint` run on it once (see [`paint_into`]).
+pub fn bake_image(c: &mut Cv, w: u32, h: u32, paint: impl FnOnce(&mut Cv)) -> ImageId {
+    let id = c
+        .create_image_empty(w as usize, h as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
+        .expect("baked image");
+    paint_into(c, id, |c| {
+        c.clear_rect(0, 0, w, h, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+        paint(c);
+    });
+    id
 }
 /// A layer painted once into an offscreen image and then blitted each frame.
 /// Call `invalidate()` on resize; `draw()` repaints via `paint` only when stale.
@@ -106,14 +150,7 @@ impl Cache {
             if let Some(id) = self.img.take() {
                 c.delete_image(id);
             }
-            let id = c
-                .create_image_empty(w as usize, h as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-                .expect("cache image");
-            c.set_render_target(RenderTarget::Image(id));
-            c.clear_rect(0, 0, w, h, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-            paint(c);
-            c.set_render_target(RenderTarget::Screen);
-            self.img = Some(id);
+            self.img = Some(bake_image(c, w, h, paint));
             self.size = (w, h);
             self.stale = false;
         }
@@ -131,18 +168,13 @@ impl Cache {
 /// Bake a radial gradient (unit circle, alpha already in the stops, drawn at full
 /// strength) into a `size`x`size` image once; draw it later with `blit_baked`.
 pub fn bake_radial(c: &mut Cv, size: u32, stops: &[(f32, Color)]) -> ImageId {
-    let id = c
-        .create_image_empty(size as usize, size as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-        .expect("baked image");
-    c.set_render_target(RenderTarget::Image(id));
-    c.clear_rect(0, 0, size, size, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-    let r = size as f32 / 2.0;
-    let mut p = Path::new();
-    p.rect(0.0, 0.0, size as f32, size as f32);
-    let g = Paint::radial_gradient_stops(r, r, 0.0, r, stops.iter().copied());
-    c.fill_path(&p, &g);
-    c.set_render_target(RenderTarget::Screen);
-    id
+    bake_image(c, size, size, |c| {
+        let r = size as f32 / 2.0;
+        let mut p = Path::new();
+        p.rect(0.0, 0.0, size as f32, size as f32);
+        let g = Paint::radial_gradient_stops(r, r, 0.0, r, stops.iter().copied());
+        c.fill_path(&p, &g);
+    })
 }
 
 /// Draw a baked soft image centred at (x, y) with radii (rx, ry) and global alpha.
@@ -176,35 +208,6 @@ impl Xf {
     }
     pub fn tr(self, x: f32, y: f32) -> Self {
         self.then(Xf::translate(x, y))
-    }
-    fn p(&self, x: f32, y: f32) -> (f32, f32) {
-        let [a, b, c, d, e, f] = self.0;
-        (a * x + c * y + e, b * x + d * y + f)
-    }
-}
-
-/// Append `src` transformed by `m` to `dst`, so many small same-paint shapes
-/// become one fill (one draw instead of one per shape). Affine maps keep beziers exact.
-pub fn append_xf(dst: &mut Path, src: &Path, m: Xf) {
-    use femtovg::Verb;
-    for v in src.verbs() {
-        match v {
-            Verb::MoveTo(x, y) => {
-                let (x, y) = m.p(x, y);
-                dst.move_to(x, y)
-            }
-            Verb::LineTo(x, y) => {
-                let (x, y) = m.p(x, y);
-                dst.line_to(x, y)
-            }
-            Verb::BezierTo(x1, y1, x2, y2, x, y) => {
-                let ((x1, y1), (x2, y2), (x, y)) = (m.p(x1, y1), m.p(x2, y2), m.p(x, y));
-                dst.bezier_to(x1, y1, x2, y2, x, y)
-            }
-            Verb::Solid => dst.solidity(femtovg::Solidity::Solid),
-            Verb::Hole => dst.solidity(femtovg::Solidity::Hole),
-            Verb::Close => dst.close(),
-        }
     }
 }
 

@@ -19,6 +19,8 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 [Download](https://github.com/Ftoy99/dynb/releases/latest) ·
 [Changelog](CHANGELOG.md)
 
+<sub>⭐ <b>Enjoying DynB?</b> <a href="https://github.com/Ftoy99/dynb">Star it on GitHub</a>: it is free, takes a second, and helps other people find it.</sub>
+
 </div>
 
 ## Features
@@ -41,8 +43,9 @@ DynB comes with Koi Pond. The others are one click away in the [store](#store).
 | | Background | What you see | CPU per frame |
 |---|---|---|---|
 | <img src="docs/media/koi_pond.webp" width="320"> | **Koi Pond** (default) | A pond at night, seen from above. Koi swim in a school, rise to feed and leap; frogs, lily pads and paper lanterns drift by. Stars mirror in the water, and winter freezes it over. | 0.08 ms |
-| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** | Sunrise over a waterfront city: commuters, cyclists, a train, drones, birds, cherry petals, satellites overhead and now and then a rocket launch. | 0.32 ms |
-| <img src="docs/media/space.webp" width="320"> | **Space** | Night over mountains and a lake: a slowly turning sky, constellations, galaxies, a black hole, meteor showers, aurora and an observatory with a laser guide star. | 0.14 ms |
+| <img src="docs/media/morning_city.gif" width="320"> | **Morning City** | Sunrise over a waterfront city: commuters, cyclists, a train, drones, birds, cherry petals, satellites overhead and now and then a rocket launch. | 0.26 ms |
+| <img src="docs/media/sky_isles.webp" width="320"> | **Sky Isles** | Cartoon islands floating over the clouds: waterfalls, a village, a steampunk mountain, a windmill and sparkling blue trees. Koi, balloons, biplanes and a whale pass by. Day and night. | 0.11 ms |
+| <img src="docs/media/space.webp" width="320"> | **Space** | Night over mountains and a lake: a slowly turning sky, constellations, galaxies, a black hole, meteor showers, aurora and an observatory with a laser guide star. | 0.07 ms |
 | <img src="docs/media/opal.webp" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds that flow into each other under twinkling specks. The lightest one. | 0.01 ms |
 
 At 2560x1440 on a Ryzen 7 5800X (`ctl.sh bench-all`). At 60 fps there are 16.7 ms for each frame.
@@ -93,7 +96,9 @@ exec-once = ~/dynb/engine/hyprland/run.sh
 or, with a Lua config:
 
 ```lua
-hl.exec_once(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
+hl.on("hyprland.start", function()
+    hl.exec_cmd(os.getenv("HOME") .. "/dynb/engine/hyprland/run.sh")
+end)
 ```
 
 Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/releases/latest) as `dynb-vX.Y.Z-linux-x86_64.tar.gz`. `tar -xzf dynb-vX.Y.Z-linux-x86_64.tar.gz -C ~` gives `~/dynb` with the same layout as the repo, ready to run (no Rust needed). It starts with Koi Pond; installing another from the store is instant. It updates itself like the source install, by downloading the next signed release instead of building it. (v1.0.0 cannot: download once by hand.)
@@ -151,11 +156,7 @@ Settings live in `~/.config/dynb/settings`.
 
 DynB updates only from official releases, never from `main`. DynB (or `ctl.sh update`) asks the GitHub releases API for the latest non-prerelease version; if it is newer than yours, it verifies that the tag is signed with the DynB release key, checks it out, rebuilds and restarts. A prebuilt install downloads the new tarball instead, checks its signature and that it runs on your system, then replaces its files: no Rust needed. Anything with a bad signature is refused. Your installed backgrounds and settings are kept, and new backgrounds are never switched on for you.
 
-Versions are `X.Y.Z`:
-
-- `v1.0.0` is the first release.
-- Fixes bump the last number: `v1.0.1`.
-- New features or larger changes bump the middle: `v1.1.0`.
+Versions are `X.Y.Z`: fixes bump the last number, new features the middle one ([RELEASING.md](RELEASING.md)).
 
 ## Make your own background
 
@@ -164,36 +165,25 @@ Versions are `X.Y.Z`:
 
 ### Share it
 
-Anyone can add a background; each one is a self-contained folder, and the engine picks it up at build time.
-
-1. Fork the repo and clone your fork.
-2. `engine/hyprland/ctl.sh new <id> "<Name>"`: `<id>` is lowercase letters, digits and `_`.
-3. Write your parts in `backgrounds/<id>/src/` (API and perf rules: [backgrounds/README.md](backgrounds/README.md)). Check it with `ctl.sh preview <id>` and `ctl.sh use <id>`.
-4. `ctl.sh bench <id>`: keep it under ~1 ms/frame at 2560x1440 (Morning City's level).
-5. `ctl.sh thumb <id>` (store preview, under 150 KB) and `ctl.sh index` (store catalogue).
-6. Open a pull request that touches only `backgrounds/<id>/` and `backgrounds/index.json`. Put the benchmark table (`ctl.sh bench-copy`) and a screenshot in the description.
-
-Rules: original art only (no copied games, logos or brands), no network access, no new crate dependencies without asking in an issue first.
+Each background is a self-contained folder that the engine picks up at build time. Fork the repo, create yours with `ctl.sh new <id> "<Name>"` (`<id>`: lowercase letters, digits, `_`), then follow the checklist in [backgrounds/README.md](backgrounds/README.md#contributing) and open a pull request with the benchmark table (`ctl.sh bench-copy`) and a screenshot in the description. Original art only, no network access, no new crate dependencies without asking in an issue first.
 
 ## Performance and benchmark
 
 ```sh
-ctl.sh bench 20      # measure for 20 s (read-only)
-ctl.sh bench-copy    # copy the result to the clipboard as a Markdown table
-ctl.sh bench-all     # every background, offscreen: CPU, GPU, memory, cost per part, history
+ctl.sh bench 20      # the running wallpaper for 20 s (read-only)
+ctl.sh bench-copy    # copy the result as a Markdown table
+ctl.sh bench-all     # every background offscreen, about 2 s each; writes a report page (path printed last)
 ```
 
-`bench-all` takes about 2 s per background, does not touch the running wallpaper, and writes a report page (its path is printed last). How to read it and use it while optimising: [backgrounds/README.md](backgrounds/README.md#benchmarking).
+`bench-all` does not touch the running wallpaper; how to read it: [backgrounds/README.md](backgrounds/README.md#benchmarking). The DynB window has the same benchmark (Run benchmark, Copy result): CPU (% of one core), RAM, drawn fps and the cost of each scene part per frame. A history line goes to `~/.local/state/dynb/bench.log`.
 
-The DynB window has the same benchmark (Run benchmark, Copy result). The result has CPU (% of one core), RAM, drawn fps and the cost of each scene part per frame. A history line goes to `~/.local/state/dynb/bench.log`.
-
-To optimise, paste the copied table into an AI assistant together with the background's `src/`, for example: "Here is my DynB benchmark. Which parts cost the most, and how can I make them cheaper without changing the look?" Lowering the FPS cap is the quickest win.
+To optimise, paste the copied table into an AI assistant together with the background's `src/`. Lowering the FPS cap is the quickest win.
 
 ## Requirements
 
 - Hyprland, or another wlroots-based Wayland compositor with `wlr-layer-shell`
 - A GPU with OpenGL ES 2/3 (EGL)
-- Rust toolchain (stable `cargo`), to build
+- Rust toolchain (stable `cargo`), to build from source (not needed for a prebuilt release)
 - `git`, `curl`, `ssh-keygen` (openssh, verifies updates)
 - `wl-clipboard` (benchmark copy), `libnotify` (`notify-send`)
 - A system tray host (for example Waybar's tray module) for the tray icon
@@ -201,6 +191,17 @@ To optimise, paste the copied table into an AI assistant together with the backg
 ## Contributing and releasing
 
 Contributions, issues and ideas are welcome: new backgrounds, engine speed-ups, bug reports, or just a wish for a scene. [Open an issue](https://github.com/Ftoy99/dynb/issues/new) or a pull request. CI builds every push and pull request to `main`. New backgrounds: [backgrounds/README.md](backgrounds/README.md). Cutting a version: [RELEASING.md](RELEASING.md). Notes for AI agents: [AGENTS.md](AGENTS.md).
+
+<div align="center">
+
+## ⭐ Star DynB
+
+DynB is free and made in spare time. A star is the easiest way to say thanks:<br>
+it helps other Hyprland users find it, and it keeps new backgrounds coming.
+
+[![Star DynB on GitHub](https://img.shields.io/badge/%E2%AD%90%20Star%20DynB-on%20GitHub-7b5cff?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ftoy99/dynb)
+
+</div>
 
 ## License
 

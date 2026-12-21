@@ -5,7 +5,6 @@
 //! Idle costs nothing: paused, or no output visible, the loop sleeps in poll()
 //! until the compositor, the tray or a signal wakes it (no timer ticks).
 
-#[allow(dead_code)]
 mod api;
 mod backgrounds;
 mod bench;
@@ -55,6 +54,33 @@ static SIG_TOGGLE: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_usr1(_: libc::c_int) {
     SIG_TOGGLE.store(true, Relaxed);
     tray::poke();
+}
+
+/// Stop the wallpaper this one replaces (ctl.sh restart, use, update), once this one is on
+/// screen: no blank frame between them, and a new one that fails to start leaves the old running.
+/// start time in clock ticks since boot (field 22 of /proc/PID/stat; comm may hold spaces)
+fn started(pid: &str) -> Option<u64> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    s[s.rfind(')')? + 2..].split(' ').nth(19)?.parse().ok()
+}
+
+/// stop wallpapers started before this one; newer ones win, so quick restarts can't kill each other
+fn retire_others() {
+    let me = (started("self"), std::process::id() as i32);
+    let Ok(dir) = std::fs::read_dir("/proc") else { return };
+    for e in dir.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
+        if (started(&pid.to_string()), pid) >= me
+            || std::fs::read_to_string(e.path().join("comm")).map_or(true, |c| c.trim() != "dynb")
+        {
+            continue;
+        }
+        // offscreen runs and windows are not wallpapers
+        let cmd = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+        if !cmd.split(|&b| b == 0).any(|a| matches!(a, b"--bench" | b"--shot" | b"--window")) {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+    }
 }
 
 fn write_state(paused: bool) {
@@ -668,7 +694,6 @@ fn main() {
         libc::signal(libc::SIGUSR1, on_usr1 as extern "C" fn(libc::c_int) as libc::sighandler_t);
     }
     if !cfg.window {
-        write_state(false);
         report::write_info(&cfg, None);
     }
     let tray_thread = (!cfg.window).then(|| tray::spawn(sh.clone()));
@@ -681,6 +706,7 @@ fn main() {
     let mut log_t = Instant::now();
     let mut log_frames: Vec<u32> = vec![];
     let mut trims = 0;
+    let mut handoff = !cfg.window;
     let publish = Duration::from_secs(3);
     while !app.exit && !sh.quit.load(Relaxed) {
         // pause toggle: from SIGUSR1 (ctl.sh) or the tray
@@ -745,6 +771,11 @@ fn main() {
             if next < now {
                 next = now + period; // fell behind (or was hidden): don't burst
             }
+        }
+        if handoff && (start.elapsed() > publish || app.screens.iter().all(|s| s.frames > 0)) {
+            handoff = false;
+            retire_others();
+            write_state(paused); // only now: if this one died early, the old one's state stays true
         }
         let el = pub_t.elapsed();
         if el >= publish {

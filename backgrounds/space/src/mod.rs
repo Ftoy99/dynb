@@ -36,7 +36,42 @@ fn in_sky(c: &mut Cv, env: &Env) {
     c.translate(-px, -py);
 }
 use crate::api::{Config, Env, Part, Parts, World};
-use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
+use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, Quad, RenderTarget};
+
+/// A radial glow baked at `LV` alpha levels into an atlas: every glow of a frame in one draw.
+#[derive(Default)]
+struct Glow {
+    atlas: Atlas,
+    cell: Spr,
+    done: bool,
+}
+impl Glow {
+    /// `w` x `h` cell; `paint(c, a)` draws it with alpha `a` (cell top-left = 0, 0)
+    fn bake(&mut self, c: &mut Cv, w: f32, h: f32, paint: impl Fn(&mut Cv, f32)) {
+        self.atlas.begin((w as usize + 2) as u32 * LV as u32);
+        self.cell = self.atlas.alloc_levels(w, h, LV);
+        self.atlas.create(c);
+        for k in 0..LV {
+            self.atlas.paint(c, self.cell.level(k), false, |c| paint(c, (k + 1) as f32 / LV as f32));
+        }
+        self.done = true;
+    }
+    fn radial(&mut self, c: &mut Cv, d: f32, stops: &[(f32, Color)]) {
+        self.bake(c, d, d, |c, a| {
+            let mut p = Path::new();
+            p.rect(0.0, 0.0, d, d);
+            let st = stops.iter().map(|&(o, col)| (o, Color { a: col.a * a, ..col }));
+            c.fill_path(&p, &Paint::radial_gradient_stops(d / 2.0, d / 2.0, 0.0, d / 2.0, st));
+        });
+    }
+    /// glow centred at (x, y) with radii (rx, ry) and alpha `a`; None when invisible
+    fn quad(&self, x: f32, y: f32, rx: f32, ry: f32, a: f32) -> Option<Quad> {
+        Some(self.atlas.quad(self.cell.level(level(a, 1.0, LV)?), x - rx, y - ry, x + rx, y + ry))
+    }
+    fn draw(&self, c: &mut Cv, quads: Vec<Quad>) {
+        self.atlas.draw(c, quads, true, Color::white());
+    }
+}
 use std::f32::consts::PI;
 
 /// star colour by rough spectral class: blue-white .. orange
@@ -314,21 +349,22 @@ impl Part for Landmarks {
 
 /// The brightest few stars scintillate: baked glow sprite, alpha and size wobble.
 struct Twinkle {
-    img: Option<ImageId>,
+    glow: Glow,
     stars: Vec<(f32, f32, f32, f32, f32)>, // x, y fracs, size, rate, phase
 }
 impl Part for Twinkle {
     fn step(&mut self, _env: &mut Env, _dt: f32) {}
     fn draw(&mut self, c: &mut Cv, env: &Env) {
-        let img = *self.img.get_or_insert_with(|| {
-            bake_radial(c, 64, &[(0.0, hexa("#ffffff", 1.0)), (0.12, hexa("#f2f4ff", 0.8)), (0.4, hexa("#cfd8ff", 0.12)), (1.0, hexa("#cfd8ff", 0.0))])
-        });
+        if !self.glow.done {
+            self.glow.radial(c, 64.0, &[(0.0, hexa("#ffffff", 1.0)), (0.12, hexa("#f2f4ff", 0.8)), (0.4, hexa("#cfd8ff", 0.12)), (1.0, hexa("#cfd8ff", 0.0))]);
+        }
         in_sky(c, env);
-        for st in &self.stars {
+        let quads = self.stars.iter().filter_map(|st| {
             let k = 0.5 + 0.5 * (env.t * st.3 + st.4).sin() * (env.t * st.3 * 0.37 + st.4 * 2.0).cos();
             let r = st.2 * env.s * (0.85 + 0.3 * k);
-            blit_baked(c, img, st.0 * env.w, st.1 * env.h, r, r, 0.45 + 0.55 * k);
-        }
+            self.glow.quad(st.0 * env.w, st.1 * env.h, r, r, 0.45 + 0.55 * k)
+        });
+        self.glow.draw(c, quads.collect());
         c.restore();
     }
 }
@@ -362,7 +398,7 @@ impl Part for HoleSpot {
 
 /// A few satellites drifting across; now and then two nearby ones flash a laser link.
 struct Sats {
-    img: Option<ImageId>,
+    glow: Glow,
     rng: Rng,
     s: Vec<[f32; 5]>, // x, y fracs, vx, vy (frac/s), phase
     link: Option<(usize, usize, f32)>,
@@ -412,9 +448,10 @@ impl Part for Sats {
         }
     }
     fn draw(&mut self, c: &mut Cv, env: &Env) {
-        let img = *self.img.get_or_insert_with(|| {
-            bake_radial(c, 32, &[(0.0, hexa("#ffffff", 1.0)), (0.25, hexa("#e6ecff", 0.5)), (1.0, hexa("#cfd8ff", 0.0))])
-        });
+        if !self.glow.done {
+            self.glow.radial(c, 32.0, &[(0.0, hexa("#ffffff", 1.0)), (0.25, hexa("#e6ecff", 0.5)), (1.0, hexa("#cfd8ff", 0.0))]);
+        }
+        let mut quads = vec![];
         if let Some((a, b, t)) = self.link {
             let fade = (t / 0.3).min(1.0) * ((2.2 - t) / 0.6).min(1.0);
             let (x0, y0) = (self.s[a][0] * env.w, self.s[a][1] * env.h);
@@ -422,15 +459,16 @@ impl Part for Sats {
             line(c, x0, y0, x1, y1, 1.2 * env.s, hexa("#ff8fd0", 0.45 * fade));
             let k = (t * 0.8).fract();
             let r = 5.0 * env.s;
-            blit_baked(c, img, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, r, r, fade);
+            quads.extend(self.glow.quad(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, r, r, fade));
         }
         for st in &self.s {
             // slow glint as the panels catch the sun
             let g = (env.t * 0.25 + st[4]).sin();
             let a = 0.55 + 0.45 * g.max(0.0).powi(8);
             let r = (3.0 + 4.0 * g.max(0.0).powi(8)) * env.s;
-            blit_baked(c, img, st[0] * env.w, st[1] * env.h, r, r, a);
+            quads.extend(self.glow.quad(st[0] * env.w, st[1] * env.h, r, r, a));
         }
+        self.glow.draw(c, quads);
     }
 }
 
@@ -526,48 +564,37 @@ fn aurora_amt(t: f32) -> f32 {
     k * k * (3.0 - 2.0 * k)
 }
 /// Bake the curtain strip: transparent top, pink, green, bright green base, fade.
-fn bake_curtain(c: &mut Cv) -> ImageId {
-    let (wi, hi) = (32u32, 256u32);
-    let id = c
-        .create_image_empty(wi as usize, hi as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-        .expect("curtain");
-    c.set_render_target(RenderTarget::Image(id));
-    c.clear_rect(0, 0, wi, hi, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+fn paint_curtain(c: &mut Cv, k: f32) {
     let mut p = Path::new();
-    p.rect(0.0, 0.0, wi as f32, hi as f32);
-    let hf = hi as f32;
+    p.rect(0.0, 0.0, CURTAIN.0, CURTAIN.1);
     let g = Paint::linear_gradient_stops(
         0.0,
         0.0,
         0.0,
-        hf,
+        CURTAIN.1,
         [
             (0.0, hexa("#ff7ad0", 0.0)),
-            (0.35, hexa("#ff7ad0", 0.35)),
-            (0.62, hexa("#7dffb4", 0.55)),
-            (0.9, hexa("#b4ffd6", 0.9)),
+            (0.35, hexa("#ff7ad0", 0.35 * k)),
+            (0.62, hexa("#7dffb4", 0.55 * k)),
+            (0.9, hexa("#b4ffd6", 0.9 * k)),
             (1.0, hexa("#7dffb4", 0.0)),
         ],
     );
     c.fill_path(&p, &g);
     // soft sides: keep alpha only toward the strip's centre
     c.global_composite_operation(femtovg::CompositeOperation::DestinationIn);
-    let wf = wi as f32;
-    let side = Paint::linear_gradient_stops(0.0, 0.0, wf, 0.0, [(0.0, hexa("#ffffff", 0.0)), (0.5, hexa("#ffffff", 1.0)), (1.0, hexa("#ffffff", 0.0))]);
+    let side = Paint::linear_gradient_stops(0.0, 0.0, CURTAIN.0, 0.0, [(0.0, hexa("#ffffff", 0.0)), (0.5, hexa("#ffffff", 1.0)), (1.0, hexa("#ffffff", 0.0))]);
     c.fill_path(&p, &side);
     c.global_composite_operation(femtovg::CompositeOperation::SourceOver);
-    c.set_render_target(RenderTarget::Screen);
-    id
 }
-fn blit_rect(c: &mut Cv, id: ImageId, x: f32, y: f32, w: f32, h: f32, a: f32) {
-    let mut p = Path::new();
-    p.rect(x, y, w, h);
-    let mut paint = Paint::image(id, x, y, w, h, 0.0, a);
-    paint.set_anti_alias(false);
-    c.fill_path(&p, &paint);
-}
+/// one curtain strip at `LV` alpha levels up to `AUR_MAX`: all curtains in one draw
+const CURTAIN: (f32, f32) = (32.0, 256.0);
+const AUR_MAX: f32 = 0.45;
+#[derive(Default)]
 struct Aurora {
-    img: Option<ImageId>,
+    atlas: Atlas,
+    cell: Spr,
+    ready: bool,
 }
 const AUR_N: usize = 30;
 impl Part for Aurora {
@@ -578,9 +605,18 @@ impl Part for Aurora {
         if amt <= 0.0 {
             return;
         }
-        let img = *self.img.get_or_insert_with(|| bake_curtain(c));
+        if !self.ready {
+            self.atlas.begin((CURTAIN.0 + 2.0) as u32 * LV as u32);
+            self.cell = self.atlas.alloc_levels(CURTAIN.0, CURTAIN.1, LV);
+            self.atlas.create(c);
+            for k in 0..LV {
+                self.atlas.paint(c, self.cell.level(k), false, |c| paint_curtain(c, AUR_MAX * (k + 1) as f32 / LV as f32));
+            }
+            self.ready = true;
+        }
         let (w, h, t) = (env.w, env.h, env.t);
         let sw = 0.6 * w / AUR_N as f32;
+        let mut quads = Vec::with_capacity(AUR_N);
         for i in 0..AUR_N {
             let u = i as f32 / (AUR_N - 1) as f32;
             // curtain runs left-centre to right-centre, folding slowly
@@ -588,8 +624,11 @@ impl Part for Aurora {
             let base = (0.80 + 0.03 * (u * 5.0 + t * 0.03).sin()) * h;
             let tall = (0.26 + 0.12 * (u * 7.0 - t * 0.07).sin().abs()) * h;
             let a = amt * (0.28 + 0.14 * (u * 13.0 + t * 0.4).sin()) * (1.0 - (2.0 * u - 1.0).powi(4));
-            blit_rect(c, img, x - sw * 1.5, base - tall, sw * 3.0, tall, a.max(0.0));
+            if let Some(k) = level(a, AUR_MAX, LV) {
+                quads.push(self.atlas.quad(self.cell.level(k), x - sw * 1.5, base - tall, x + sw * 1.5, base));
+            }
         }
+        self.atlas.draw(c, quads, true, Color::white());
     }
 }
 
@@ -602,6 +641,7 @@ struct Horizon {
     cache: Cache,
     glow: Option<ImageId>,
     warm: Option<ImageId>,
+    glints: Glow,
     rng: Rng,
     laser: f32, // >0: seconds left of a laser run
     wait: f32,
@@ -844,16 +884,21 @@ impl Part for Horizon {
         let ff = 0.7 + 0.3 * ((t * 9.0).sin() * (t * 4.3 + 1.0).sin()).abs();
         blit_baked(c, warm, FIRE * w, fg - 0.004 * h, 0.03 * h * ff, 0.02 * h * ff, 0.6 * ff);
         blit_baked(c, warm, FIRE * w, fg - 0.003 * h, 0.006 * h, 0.009 * h * ff, 0.95);
-        // lake shimmer: a few glints sliding slowly
+        // lake shimmer: a few glints sliding slowly (one 4 px tall cell, 1 px line in its middle)
+        if !self.glints.done {
+            self.glints.bake(c, 8.0, 4.0, |c, a| line(c, 0.0, 2.0, 8.0, 2.0, 1.0, hexa("#c9b8ff", 0.25 * a)));
+        }
         let ly = 0.952 * h;
+        let mut glints = vec![];
         for i in 0..14 {
             let fi = i as f32;
             let u = LAKE.0 + 0.03 + (LAKE.1 - LAKE.0 - 0.06) * ((fi * 0.618 + t * 0.004 * (1.0 + fi % 3.0)).fract());
             let yy = ly + (0.004 + 0.02 * ((fi * 0.37).fract())) * h;
             let a = 0.5 + 0.5 * (t * 0.8 + fi * 1.7).sin();
             let half = (0.004 + 0.006 * ((fi * 0.53).fract())) * w * (1.0 - (yy - ly) / (0.03 * h));
-            line(c, u * w - half, yy, u * w + half, yy, 1.0 * s, hexa("#c9b8ff", 0.25 * a));
+            glints.extend(self.glints.quad(u * w, yy, half, 2.0 * s, a));
         }
+        self.glints.draw(c, glints);
         // reflections: aurora colour and laser/fire warmth on the water (few quads)
         let am = aurora_amt(t);
         if am > 0.0 {
@@ -1163,19 +1208,19 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
     let parts: Parts = vec![
         ("sky", Box::new(Sky { img: None, key: (0, 0) })),
         ("landmarks", Box::new(Landmarks { cache: Cache::default() })),
-        ("twinkle", Box::new(Twinkle { img: None, stars })),
+        ("twinkle", Box::new(Twinkle { glow: Glow::default(), stars })),
         ("hole", Box::new(HoleSpot { img: None, a: 1.0 })),
         ("sats", Box::new({
             let mut rng = Rng::new(31);
             let s = (0..11).map(|_| Sats::spawn(&mut rng, true)).collect();
-            Sats { img: None, rng, s, link: None, wait: 4.0 }
+            Sats { glow: Glow::default(), rng, s, link: None, wait: 4.0 }
         })),
         ("train", Box::new(Train { rng: Rng::new(5), t: -1.0, wait: 20.0, ..Train::default() })),
         ("station", Box::new(Station { img: None, rng: Rng::new(8), t: -1.0, wait: 50.0, y0: 0.5, y1: 0.2, ltr: true, dur: 1.0 })),
         ("plane", Box::new(Plane { img: None, rng: Rng::new(12), t: -1.0, wait: 35.0, y: 0.6, ltr: true, dur: 1.0 })),
         ("meteor", Box::new(Meteor { rng: Rng::new(9), img: None, live: Vec::new(), wait: 4.0, shower: 40.0 })),
-        ("aurora", Box::new(Aurora { img: None })),
-        ("horizon", Box::new(Horizon { cache: Cache::default(), glow: None, warm: None, rng: Rng::new(21), laser: 0.0, wait: 25.0 })),
+        ("aurora", Box::new(Aurora::default())),
+        ("horizon", Box::new(Horizon { cache: Cache::default(), glow: None, warm: None, glints: Glow::default(), rng: Rng::new(21), laser: 0.0, wait: 25.0 })),
     ];
     World::new(cfg, w, h, parts)
 }

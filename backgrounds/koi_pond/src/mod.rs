@@ -114,8 +114,8 @@ struct Sized {
     scene_wh: (i32, i32),
     waves: Target,
     waves_wh: (i32, i32),
-    /// the ice, and the snow and sunlight it was drawn for
-    winter: Target,
+    /// the ice (only while there is snow), and the snow and sunlight it was drawn for
+    winter: Option<Target>,
     iced: (f32, f32),
 }
 
@@ -200,7 +200,7 @@ fn resized(g: &Context, gpu: &Gpu, reef: &mut reef::Reef, env: &Env, size: (i32,
     let waves_wh = (size.0 / 3 + 1, size.1 / 3 + 1);
     let target = || Target::new(g, scene_wh.0, scene_wh.1);
     let ground = target();
-    let s = Sized { size, scene: target(), scene_wh, waves: slopes(g, waves_wh.0, waves_wh.1), waves_wh, winter: slopes(g, scene_wh.0 / 2, scene_wh.1 / 2), iced: (0.0, 0.0) };
+    let s = Sized { size, scene: target(), scene_wh, waves: slopes(g, waves_wh.0, waves_wh.1), waves_wh, winter: None, iced: (0.0, 0.0) };
     bind(g, 0, gpu.noise);
     unsafe {
         g.bind_framebuffer(glow::FRAMEBUFFER, Some(ground.fbo));
@@ -271,7 +271,7 @@ fn collect(pond: &Pond, gpu: &mut Gpu) -> [[f32; 4]; KOI * 2] {
     }
     gpu.foam.data.clear();
     for s in &pond.foam {
-        gpu.foam.data.extend([s.x, s.y, s.size, s.seed * 6.28, s.age + k * sim::TICK / 0.9, 0.0, 0.0, 5.0]);
+        gpu.foam.data.extend([s.x, s.y, s.size, s.seed * std::f32::consts::TAU, s.age + k * sim::TICK / 0.9, 0.0, 0.0, 5.0]);
     }
     gpu.rings.data.clear();
     for r in &pond.rings {
@@ -302,7 +302,7 @@ fn collect(pond: &Pond, gpu: &mut Gpu) -> [[f32; 4]; KOI * 2] {
         let u = f.age / f.life;
         let part = |from: f32, len: f32| clamp((u - from) / len, 0.0, 1.0);
         let size = f.size * part(0.0, 0.06) * (1.0 - 0.7 * part(0.95, 0.05)) + 0.5;
-        gpu.flowers.data.extend([fx, fy, size, rot + f.seed * 6.28, part(0.05, 0.28), part(0.74, 0.2), f.hue, 0.0]);
+        gpu.flowers.data.extend([fx, fy, size, rot + f.seed * std::f32::consts::TAU, part(0.05, 0.28), part(0.74, 0.2), f.hue, 0.0]);
     }
     let (night, snow) = (pond.sky.night, pond.sky.snow);
     if night > 0.0 {
@@ -379,7 +379,7 @@ impl Part for Koi {
         self.stars.paint(g, size, self.pond.sky.gold);
         if self.sized.as_ref().is_none_or(|s| s.size != size) {
             if let Some(s) = self.sized.take() {
-                [s.scene, s.waves, s.winter].into_iter().for_each(|t| t.delete(g));
+                [Some(s.scene), Some(s.waves), s.winter].into_iter().flatten().for_each(|t| t.delete(g));
             }
             self.sized = Some(resized(g, gpu, &mut self.reef, env, size));
         }
@@ -405,19 +405,32 @@ impl Part for Koi {
         unsafe {
             let start = |p: &Prog, pixel: f32, shade: (f32, f32, f32)| {
                 g.use_program(Some(p.0));
-                g.uniform_2_f32(p.at("view"), env.w / env.s, H);
-                g.uniform_3_f32(p.at("sun"), sx, sy, 0.815);
+                // only what this program has: a call for a missing uniform is wasted
                 let c = if dry.get() { light } else { [1.0; 3] };
-                g.uniform_3_f32(p.at("tint"), c[0], c[1], c[2]);
-                g.uniform_4_f32(p.at("life"), sky.night, sky.snow, sky.autumn, sky.spring);
-                g.uniform_4_f32(p.at("swell"), swell[0], swell[1], swell[2], swell[3]);
-                g.uniform_1_f32(p.at("gold"), sky.gold);
-                g.uniform_1_f32(p.at("clock"), (t % (std::f64::consts::TAU * 200.0)) as f32);
-                g.uniform_4_f32(p.at("drift"), run(0.0062), run(-0.0038), run(0.0054), run(0.0070));
-                g.uniform_4_f32(p.at("drift2"), run(0.00105), run(0.0006), run(-0.0008), run(0.0005));
-                g.uniform_1_f32(p.at("breeze"), (0.20 + 0.45 * (env.wind - 0.16) + 0.12 * self.pond.gust()) * (1.0 - 0.55 * sky.night));
-                g.uniform_1_f32(p.at("pixel"), pixel * 0.75);
-                g.uniform_3_f32(p.at("shade"), shade.0, shade.1, shade.2);
+                let breeze = (0.20 + 0.45 * (env.wind - 0.16) + 0.12 * self.pond.gust()) * (1.0 - 0.55 * sky.night);
+                let clock = (t % (std::f64::consts::TAU * 200.0)) as f32;
+                let set = |n: &str, v: &[f32]| {
+                    if let Some(l) = p.at(n) {
+                        match v.len() {
+                            1 => g.uniform_1_f32_slice(Some(l), v),
+                            2 => g.uniform_2_f32_slice(Some(l), v),
+                            3 => g.uniform_3_f32_slice(Some(l), v),
+                            _ => g.uniform_4_f32_slice(Some(l), v),
+                        }
+                    }
+                };
+                set("view", &[env.w / env.s, H]);
+                set("sun", &[sx, sy, 0.815]);
+                set("tint", &c);
+                set("life", &[sky.night, sky.snow, sky.autumn, sky.spring]);
+                set("swell", &swell);
+                set("gold", &[sky.gold]);
+                set("clock", &[clock]);
+                set("drift", &[run(0.0062), run(-0.0038), run(0.0054), run(0.0070)]);
+                set("drift2", &[run(0.00105), run(0.0006), run(-0.0008), run(0.0005)]);
+                set("breeze", &[breeze]);
+                set("pixel", &[pixel * 0.75]);
+                set("shade", &[shade.0, shade.1, shade.2]);
             };
             let cover = |p: &Prog| {
                 start(p, 1.0, (0.0, 0.0, 0.0));
@@ -456,10 +469,19 @@ impl Part for Koi {
             gpu.wakes.quads(g, n_pads);
 
             // the ice changes slowly or not at all
+            if sky.snow == 0.0 {
+                if let Some(w) = s.winter.take() {
+                    w.delete(g);
+                }
+            } else if s.winter.is_none() {
+                s.winter = Some(slopes(g, s.scene_wh.0 / 2, s.scene_wh.1 / 2));
+                s.iced = (0.0, 0.0);
+                bind(g, 1, gpu.water);
+            }
             let moved = (sky.snow - s.iced.0).abs();
-            if sky.snow > 0.0 && (moved > 0.0008 || (moved > 0.0 && sky.snow == 1.0) || (sx - s.iced.1).abs() > 0.01) {
+            if let Some(w) = s.winter.filter(|_| moved > 0.0008 || (moved > 0.0 && sky.snow == 1.0) || (sx - s.iced.1).abs() > 0.01) {
                 s.iced = (sky.snow, sx);
-                onto(Some(s.winter.fbo), (s.scene_wh.0 / 2, s.scene_wh.1 / 2));
+                onto(Some(w.fbo), (s.scene_wh.0 / 2, s.scene_wh.1 / 2));
                 start(&gpu.ice, 2.0 * sc, (0.0, 0.0, 0.0));
                 g.bind_vertex_array(Some(gpu.empty));
                 g.draw_arrays(glow::TRIANGLES, 0, 3);
@@ -498,7 +520,8 @@ impl Part for Koi {
             onto(None, size);
             bind(g, 3, s.scene.tex);
             self.stars.bind(g, 5);
-            bind(g, 6, s.winter.tex);
+            g.active_texture(glow::TEXTURE6);
+            g.bind_texture(glow::TEXTURE_2D, s.winter.map(|w| w.tex));
             cover(&gpu.show);
 
             // 4. on the water

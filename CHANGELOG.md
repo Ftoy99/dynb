@@ -4,6 +4,24 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Changed
+- Switching background, installing one and updating DynB no longer blank the screen: the new wallpaper takes over once it is drawn, and if it fails to start the old one keeps running.
+- Morning City: 14% less CPU, 20% less GPU and 12% less video memory per frame, with the same look (2560x1440).
+- Space: about half the CPU per frame and 69% fewer GL draws.
+- Koi Pond: 12 MB less video memory outside winter.
+
+## [1.1.1] - 2026-12-19
+
+### Added
+- Sky Isles background: cartoon islands floating over the clouds, with waterfalls, a village, a steampunk mountain, sparkling blue trees, koi, balloons, biplanes and a whale, by day and night. Get it from the store.
+
+### Changed
+- Morning City needs about 10% fewer CPU instructions per frame, with the same look.
+
+### Fixed
+- Morning City held video memory it no longer needed: about 40% less now (2560x1440: 474 to 268 MB).
+- Install guide: the Lua autostart line used a call Hyprland does not have, which stopped the whole config from loading.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added
@@ -62,6 +80,7 @@ First release.
 - Release-only updates: the app updates from the latest official GitHub release, never from `main`. `ctl.sh migrate` moves an older checkout to the new layout.
 - Release workflow building a `linux-x86_64` tarball for every `vX.Y.Z` tag.
 
-[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/Ftoy99/dynb/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Ftoy99/dynb/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Ftoy99/dynb/releases/tag/v1.0.0

@@ -3,10 +3,10 @@
 //! walkers, birds perch on the railing, small birds land on the tree.
 
 use super::{
-    util::{hexa, Cv, Rng},
+    util::{bake_image, hexa, paint_into, rrect, Cv, Rng},
     Env,
 };
-use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
+use femtovg::{Color, DrawCommand, GlyphDrawCommands, ImageId, Paint, Quad};
 
 #[derive(Clone, Copy, PartialEq)]
 enum St {
@@ -318,8 +318,9 @@ impl Pigeons {
     pub fn draw(&mut self, c: &mut Cv, env: &Env, walk_y: f32) {
         self.ensure_atlas(c, env.h);
         let gy = (walk_y + 0.006) * env.h;
-        // railing birds that sit still go first (QML z 0.3 vs 0.45)
+        // railing birds that sit still go first (QML z 0.3 vs 0.45); one textured draw per pass
         for pass in 0..2 {
+            let mut quads = Vec::with_capacity(self.birds.len());
             for b in &self.birds {
                 if b.state == St::Away {
                     continue;
@@ -336,7 +337,11 @@ impl Pigeons {
                 } else {
                     (b.peck.clamp(0.0, 1.0) * (PECKS - 1) as f32).round() as u32
                 } + if b.tree { PECKS + FLAPS } else { 0 };
-                blit_cell(c, self.atlas.as_mut().unwrap(), cell, x, y, b.face);
+                quads.push(cell_quad(c, self.atlas.as_mut().unwrap(), cell, x, y, b.face));
+            }
+            if !quads.is_empty() {
+                let cmd = vec![DrawCommand { image_id: self.atlas.as_ref().unwrap().img, quads }];
+                c.draw_glyph_commands(GlyphDrawCommands { alpha_glyphs: vec![], color_glyphs: cmd }, &Paint::color(Color::white()));
             }
         }
     }
@@ -352,17 +357,13 @@ impl Pigeons {
         let (ox, oy) = ((-BOX.0 * u).ceil() + 1.0, (-BOX.1 * u).ceil() + 1.0);
         let (cw, ch) = (ox + (BOX.2 * u).ceil() + 1.0, oy + (BOX.3 * u).ceil() + 1.0);
         let (aw, ah) = (cw as u32 * ACOLS, ch as u32 * KINDS.div_ceil(ACOLS));
-        let img = c
-            .create_image_empty(aw as usize, ah as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-            .expect("bird atlas");
-        c.set_render_target(RenderTarget::Image(img));
-        c.clear_rect(0, 0, aw, ah, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-        c.set_render_target(RenderTarget::Screen);
+        let img = bake_image(c, aw, ah, |_| {});
         self.atlas = Some(Atlas { img, h, cw, ch, ox, oy, done: vec![false; KINDS as usize] });
     }
 }
 
-fn blit_cell(c: &mut Cv, at: &mut Atlas, cell: u32, x: f32, y: f32, face: f32) {
+/// screen quad of `cell` with its anchor at (x, y), mirrored when `face` < 0 (bakes the cell on first use)
+fn cell_quad(c: &mut Cv, at: &mut Atlas, cell: u32, x: f32, y: f32, face: f32) -> Quad {
     let (cx, cy) = ((cell % ACOLS) as f32 * at.cw, (cell / ACOLS) as f32 * at.ch);
     if !at.done[cell as usize] {
         // the pose of this cell, drawn by the original vector code (facing right)
@@ -391,32 +392,26 @@ fn blit_cell(c: &mut Cv, at: &mut Atlas, cell: u32, x: f32, y: f32, face: f32) {
         if flying {
             b.flap = (k - PECKS) as f32 / FLAPS as f32 * std::f32::consts::TAU;
         }
-        c.set_render_target(RenderTarget::Image(at.img));
-        c.save();
-        c.reset_transform();
-        c.scissor(cx, cy, at.cw, at.ch);
-        draw_bird(c, at.h, &b, cx + at.ox, cy + at.oy, flying);
-        c.restore();
-        c.set_render_target(RenderTarget::Screen);
+        paint_into(c, at.img, |c| {
+            c.save();
+            c.reset_transform();
+            c.scissor(cx, cy, at.cw, at.ch);
+            draw_bird(c, at.h, &b, cx + at.ox, cy + at.oy, flying);
+            c.restore();
+        });
         at.done[cell as usize] = true;
     }
     let (aw, ah) = (at.cw * ACOLS as f32, at.ch * KINDS.div_ceil(ACOLS) as f32);
-    c.save();
-    c.translate(x, y);
-    c.scale(face, 1.0);
-    let mut p = Path::new();
-    p.rect(-at.ox, -at.oy, at.cw, at.ch);
-    let mut pi = Paint::image(at.img, -at.ox - cx, -at.oy - cy, aw, ah, 0.0, 1.0);
-    pi.set_anti_alias(false);
-    c.fill_path(&p, &pi);
-    c.restore();
+    let (mut s0, mut s1) = (cx / aw, (cx + at.cw) / aw);
+    // mirrored: flip the texture coords, keep the winding (back faces are culled)
+    if face < 0.0 {
+        std::mem::swap(&mut s0, &mut s1);
+    }
+    let x0 = if face < 0.0 { x + at.ox - at.cw } else { x - at.ox };
+    // baked images are stored bottom-up
+    Quad { x0, y0: y - at.oy, x1: x0 + at.cw, y1: y - at.oy + at.ch, s0, t0: 1.0 - cy / ah, s1, t1: 1.0 - (cy + at.ch) / ah }
 }
 
-fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: femtovg::Color) {
-    let mut p = Path::new();
-    p.rounded_rect(x, y, w, h, r.min(w / 2.0).min(h / 2.0));
-    c.fill_path(&p, &Paint::color(col));
-}
 
 fn draw_bird(c: &mut Cv, hpx: f32, b: &Bird, x: f32, y: f32, flying: bool) {
     let u = 0.011 * hpx;

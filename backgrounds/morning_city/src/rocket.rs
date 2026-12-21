@@ -230,13 +230,11 @@ impl Part for Rocket {
         }
 
         // --- launch state machine
-        if self.ft < 0.0 {
-            if self.wait <= 0.0 {
-                self.ft = 0.0;
-                self.wait += PERIOD;
-                self.staged = false;
-                self.sep_k = 0.0;
-            }
+        if self.ft < 0.0 && self.wait <= 0.0 {
+            self.ft = 0.0;
+            self.wait += PERIOD;
+            self.staged = false;
+            self.sep_k = 0.0;
         }
         if self.ft < 0.0 {
             if self.pad_k > 0.0 {

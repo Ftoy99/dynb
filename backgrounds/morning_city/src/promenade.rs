@@ -13,9 +13,9 @@ use super::city::{level, Atlas, Spr as Cell};
 use super::people::People;
 use super::pigeons::Pigeons;
 use super::tree::Tree;
-use super::util::{fill_rect, hexa, rgba, Cv, Rng};
+use super::util::{bake_image, fill_circle, fill_rect, hexa, rgba, rrect, Cv, Rng};
 use super::{Env, Part};
-use femtovg::{imgref::Img, rgb::RGBA8, Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
+use femtovg::{imgref::Img, rgb::RGBA8, Color, ImageFlags, ImageId, Paint, Path};
 
 const WALK_Y: f32 = 0.905;
 const RAIL_TOP: f32 = 0.842;
@@ -123,16 +123,12 @@ fn bake(c: &mut Cv, ax: f32, ay: f32, x0: f32, y0: f32, x1: f32, y1: f32, f: imp
     let (ix, iy) = (ax.floor(), ay.floor());
     let (ox, oy) = ((x0 + ax - ix).floor() - 1.0, (y0 + ay - iy).floor() - 1.0);
     let (w, h) = (((x1 + ax - ix).ceil() + 1.0 - ox).max(2.0), ((y1 + ay - iy).ceil() + 1.0 - oy).max(2.0));
-    let img = c
-        .create_image_empty(w as usize, h as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-        .expect("lamp sprite");
-    c.set_render_target(RenderTarget::Image(img));
-    c.clear_rect(0, 0, w as u32, h as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-    c.save();
-    c.translate(ax - ix - ox, ay - iy - oy);
-    f(c);
-    c.restore();
-    c.set_render_target(RenderTarget::Screen);
+    let img = bake_image(c, w as u32, h as u32, |c| {
+        c.save();
+        c.translate(ax - ix - ox, ay - iy - oy);
+        f(c);
+        c.restore();
+    });
     Spr { img, x: ix + ox, y: iy + oy, w, h }
 }
 fn blit(c: &mut Cv, s: &Spr, alpha: f32) {
@@ -152,6 +148,8 @@ pub struct Promenade {
     spr: Vec<LampSpr>,
     spr_key: (f32, f32),
     heads: Atlas,
+    /// moth disc (mask) in `heads`, baked at twice its size
+    moth: Cell,
     vend_flick: Flicker,
     vend_level: f32,
     vend_flash: f32,
@@ -181,6 +179,7 @@ impl Promenade {
             spr: vec![],
             spr_key: (0.0, 0.0),
             heads: Atlas::default(),
+            moth: Cell::default(),
             vend_flick: Flicker::new(seed + 7, 0.08, 0.4, 0.0),
             vend_level: 1.0,
             vend_flash: 0.0,
@@ -204,11 +203,6 @@ fn qt_ellipse(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, col: Color) {
     c.fill_path(&p, &Paint::color(col));
 }
 
-fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: Color) {
-    let mut p = Path::new();
-    p.rounded_rect(x, y, w, h, r);
-    c.fill_path(&p, &Paint::color(col));
-}
 
 /// Promenade.qml `fg` canvas + the flag pole (static, painted once)
 fn paint_fg(c: &mut Cv, seed: u32, w: f32, h: f32) {
@@ -443,11 +437,11 @@ impl Promenade {
         c.scissor(ox, oy, size, size);
         let mut p = Path::new();
         p.move_to(self.flag_top[0].0, self.flag_top[0].1);
-        for a in 1..=n {
-            p.line_to(self.flag_top[a].0, self.flag_top[a].1);
+        for &(x, y) in &self.flag_top[1..=n] {
+            p.line_to(x, y);
         }
-        for b in (0..=n).rev() {
-            p.line_to(self.flag_bot[b].0, self.flag_bot[b].1);
+        for &(x, y) in self.flag_bot[..=n].iter().rev() {
+            p.line_to(x, y);
         }
         p.close();
         c.fill_path(&p, &Paint::linear_gradient(0.0, oy + y0, 0.0, oy + y0 + fh, Color::hex("#ffffff"), Color::hex("#eef0ff")));
@@ -527,7 +521,10 @@ impl Promenade {
         let chh = boxes.iter().fold(0.0f32, |m, b| m.max(b.3));
         self.heads.begin(((cw as u32 + 2) * (HEAD_LV as u32 + 1)).max(64));
         let cells: Vec<Cell> = boxes.iter().map(|_| self.heads.alloc_levels(cw, chh, HEAD_LV + 1)).collect();
+        let md = (5.2 * s).ceil() + 2.0;
+        self.moth = self.heads.alloc(md, md);
         self.heads.create(c);
+        self.heads.paint(c, self.moth, false, |c| fill_circle(c, md / 2.0, md / 2.0, 2.6 * s, Color::white()));
         for (i, &lx) in LAMP_XS.iter().enumerate() {
             let (dx, dy) = (lx * w - boxes[i].0, hy - boxes[i].1);
             for k in 0..=HEAD_LV {
@@ -592,8 +589,8 @@ impl Promenade {
         let head_off = (HEAD_Y - WALK_Y) * h;
         let mut quads = Vec::with_capacity(self.lamps.len());
         // moths: orbit the lantern, scatter away in the dark (two brightness classes)
-        let mut moths = [Path::new(), Path::new()];
-        let mut lit = [false; 2];
+        let mut moths = [vec![], vec![]];
+        let e = self.moth.w / 4.0;
         for (i, lamp) in self.lamps.iter().enumerate() {
             let lv = lamp.level.clamp(0.0, 1.0);
             let sp = &self.spr[i];
@@ -607,20 +604,18 @@ impl Promenade {
             let spread = lamp.moth_spread;
             let t = env.t;
             let m = (lv > 0.5) as usize;
-            lit[m] = true;
             for k in 0..3 {
                 let kf = k as f32;
                 let ph = kf * 2.1;
                 let mx = (t * (1.7 + kf * 0.6) + ph).sin() * (22.0 + 8.0 * kf) * s * spread;
                 let my = (t * (2.3 + kf * 0.4) + ph * 1.3).cos() * (16.0 + 6.0 * kf) * s * spread;
-                moths[m].circle(lx + mx + 1.3 * s, ly + my + 1.3 * s, 1.3 * s);
+                let (x, y) = (lx + mx + 1.3 * s, ly + my + 1.3 * s);
+                moths[m].push(self.heads.quad(self.moth, x - e, y - e, x + e, y + e));
             }
         }
         self.heads.draw(c, quads, true, Color::white());
-        for m in 0..2 {
-            if lit[m] {
-                c.fill_path(&moths[m], &Paint::color(hexa("#fff4fb", if m == 1 { 0.85 } else { 0.18 })));
-            }
+        for (m, q) in moths.into_iter().enumerate() {
+            self.heads.draw(c, q, false, hexa("#fff4fb", if m == 1 { 0.85 } else { 0.18 }));
         }
     }
 

@@ -5,7 +5,7 @@
 //! signs, drone-pad chase lights, crane jib + load, roof steam, train.
 //! Dead QML paths (dome, futA, futB, bridges, holo billboard) are not ported.
 
-use super::util::{hexa, hsla, rgba, Cv, Rng};
+use super::util::{hexa, hsla, rgba, rrect, Cv, Rng};
 // sprite helpers live in the engine kit; re-exported for drones, skyway, reactor
 pub(super) use crate::api::kit::{level, paint_puff, Atlas, BoxCache, Spr};
 use super::{Env, Part};
@@ -525,11 +525,6 @@ fn win_grid(z: &Zone, w: f64, h: f64, out: &mut Vec<Cell>) {
 fn rect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, col: Color) {
     let mut p = Path::new();
     p.rect(x, y, w, h);
-    c.fill_path(&p, &Paint::color(col));
-}
-fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: Color) {
-    let mut p = Path::new();
-    p.rounded_rect(x, y, w, h, r.min(w / 2.0).min(h / 2.0).max(0.0));
     c.fill_path(&p, &Paint::color(col));
 }
 fn poly(c: &mut Cv, pts: &[(f32, f32)], paint: &Paint) {

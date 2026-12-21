@@ -692,11 +692,9 @@ impl Pond {
                 }
                 // a big shadow right below
                 let near = self.sky.snow > 0.3 || self.koi.iter().any(|k| k.now.z < 0.4 && (k.now.spine[0].0 - x).hypot(k.now.spine[0].1 - y) < 95.0);
-                if near && self.frog.calm <= 0.0 {
-                    if let Some(to) = self.open_water(x, y, 190.0, 300.0) {
-                        self.jump(to, None);
-                        return;
-                    }
+                if near && self.frog.calm <= 0.0 && let Some(to) = self.open_water(x, y, 190.0, 300.0) {
+                    self.jump(to, None);
+                    return;
                 }
                 if self.frog.wait <= 0.0 || edge {
                     match self.aim.take().or_else(|| self.next_leaf(x, y, 520.0)) {

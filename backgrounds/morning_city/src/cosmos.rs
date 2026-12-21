@@ -4,8 +4,8 @@
 //! behind the disc. Planet and moons are baked once as sprites; per frame that
 //! is one planet blit plus one blit per moon. A rare shooting star is drawn live.
 
-use super::util::{blit_baked, rgba, Cv, Rng};
-use femtovg::{Color, CompositeOperation, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
+use super::util::{bake_image, blit_baked, rgba, Cv, Rng};
+use femtovg::{Color, CompositeOperation, ImageId, Paint, Path};
 use std::f32::consts::{PI, TAU};
 
 /// big planet: centre (x frac, y frac), radius / h (diameter 12 % of the height; far away)
@@ -89,15 +89,9 @@ pub fn back(c: &mut Cv, w: f32, h: f32, s: f32) {
 
 /// paint into a new transparent size x size image (then back to the screen)
 fn bake(c: &mut Cv, size: usize, paint: impl FnOnce(&mut Cv)) -> ImageId {
-    let id = c
-        .create_image_empty(size, size, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-        .expect("cosmos sprite");
     c.save();
     c.reset_transform();
-    c.set_render_target(RenderTarget::Image(id));
-    c.clear_rect(0, 0, size as u32, size as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-    paint(c);
-    c.set_render_target(RenderTarget::Screen);
+    let id = bake_image(c, size as u32, size as u32, paint);
     c.restore();
     id
 }

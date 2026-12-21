@@ -61,7 +61,7 @@ pub fn water() -> Vec<u8> {
         let (a, k) = (r.range(0.0, std::f32::consts::TAU), r.range(3.0, 11.0));
         let (kx, ky) = ((k * a.cos()).round(), (k * a.sin()).round());
         let m = (kx * kx + ky * ky).sqrt().max(1.0);
-        let (amp, ph) = (1.0 / m.powf(0.9), r.range(0.0, 6.28));
+        let (amp, ph) = (1.0 / m.powf(0.9), r.range(0.0, std::f32::consts::TAU));
         for j in 0..G {
             for i in 0..G {
                 let p = std::f32::consts::TAU * (kx * i as f32 + ky * j as f32) / G as f32 + ph;

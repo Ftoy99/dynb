@@ -1,0 +1,17 @@
+name: ✨ Idea or new background
+description: Suggest a feature or a background you would love to see
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What should DynB do or show? Links to reference pictures help.
+    validations:
+      required: true
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Want to build it?
+      options:
+        - label: I would like to make this background myself (guide in backgrounds/README.md)

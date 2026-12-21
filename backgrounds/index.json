@@ -15,14 +15,23 @@
       "name": "Morning City",
       "description": "Sunrise over a waterfront city: commuters, a train, a plane with a contrail, satellites, bird flocks, steam, flickering lamps and cherry petals.",
       "author": "Ftoy99",
-      "version": "1.0.0",
-      "min_dynb": "1.1.0",
+      "version": "1.0.1",
+      "min_dynb": "1.1.1",
       "default": false
     },
     {
       "id": "opal",
       "name": "Opal",
       "description": "Pastel liquid marble: teal, mint, peach, pink and violet folds that slowly flow into each other under drifting, twinkling specks. Drawn by the GPU, almost no CPU.",
+      "author": "Ftoy99",
+      "version": "1.0.0",
+      "min_dynb": "1.1.0",
+      "default": false
+    },
+    {
+      "id": "sky_isles",
+      "name": "Sky Isles",
+      "description": "Floating islands under a sky you look down on: waterfalls, a village with a waterwheel, a steampunk mountain, a windmill and sparkling blue trees, with koi, balloons, biplanes and a whale passing by, held up by a small galaxy far below. Day and night.",
       "author": "Ftoy99",
       "version": "1.0.0",
       "min_dynb": "1.1.0",

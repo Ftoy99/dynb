@@ -10,8 +10,8 @@ pub use crate::Config;
 use util::{Cv, Rng};
 
 /// Length of a scene day and year in seconds: every season has one day and night.
-pub const DAY: f32 = 240.0;
-pub const YEAR: f32 = 960.0;
+const DAY: f32 = 240.0;
+const YEAR: f32 = 960.0;
 /// `Env::t` starts over after this many seconds of scene time (whole days and years). Below
 /// 2^14 s an f32 still resolves 1 ms; later, frames would step unevenly, then race and freeze.
 const WRAP: f64 = 14400.0;
@@ -123,11 +123,6 @@ impl World {
         wd.resize(w, h);
         wd
     }
-    /// colour the frame is cleared to before the first part draws
-    pub fn clear_color(mut self, c: femtovg::Color) -> Self {
-        self.clear = c;
-        self
-    }
     pub fn part_names(&self) -> Vec<&'static str> {
         self.parts.iter().map(|(n, _)| *n).collect()
     }
@@ -212,6 +207,7 @@ impl World {
             self.prof[i] += t0.elapsed().as_secs_f64();
             after(c, i);
         }
+        util::drop_targets(c);
     }
 }
 

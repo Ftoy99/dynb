@@ -3,10 +3,10 @@
 //! neighbours (with link hysteresis), pink/cyan messages routed hop by hop (BFS)
 //! with node flashes, and now and then an uplink beam from the radio tower.
 
-use femtovg::{Color, Paint, Path};
+use femtovg::{Color, LineCap, LineJoin, Paint, Path};
 
 use super::city::{Atlas, Spr};
-use super::util::{clamp, fill_rect, hexa, rgba, Cv, Rng};
+use super::util::{clamp, fill_rect, hexa, rgba, rrect, Cv, Rng};
 use super::{Env, Part};
 
 const GROUND: (f32, f32) = (0.335, 0.31); // radio tower (groundX, groundY)
@@ -409,35 +409,6 @@ fn ngon(p: &mut Path, x: f32, y: f32, r: f32, n: usize) {
     p.close();
 }
 
-/// capsule (rounded-end bar) of half-width r from (x, y) along unit (ux, uy) for len
-fn capsule(p: &mut Path, x: f32, y: f32, ux: f32, uy: f32, len: f32, r: f32) {
-    let r = r.min(len / 2.0);
-    let (ax, ay) = (x + ux * r, y + uy * r);
-    let (bx, by) = (x + ux * (len - r), y + uy * (len - r));
-    let base = uy.atan2(ux);
-    // end cap at b: -90..90 deg, start cap at a: 90..270 deg (5 points each)
-    for i in 0..5 {
-        let t = base - std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::FRAC_PI_4;
-        let (sn, cs) = t.sin_cos();
-        if i == 0 {
-            p.move_to(bx + cs * r, by + sn * r)
-        } else {
-            p.line_to(bx + cs * r, by + sn * r)
-        }
-    }
-    for i in 0..5 {
-        let t = base + std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::FRAC_PI_4;
-        let (sn, cs) = t.sin_cos();
-        p.line_to(ax + cs * r, ay + sn * r);
-    }
-    p.close();
-}
-
-fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, col: Color) {
-    let mut p = Path::new();
-    p.rounded_rect(x, y, w, h, h / 2.0);
-    c.fill_path(&p, &Paint::color(col));
-}
 
 impl Mesh {
     /// bake the satellite sprite and the glint disc for pixel scale `s`
@@ -498,29 +469,36 @@ impl Part for Mesh {
         let (w, h, s) = (env.w, env.h, env.s);
         // idle links: one stroke per alpha bucket (user 12-19: fainter, 0.18 instead of 0.3)
         const NB: usize = 6;
-        let mut buckets: [Path; NB] = std::array::from_fn(|_| Path::new());
-        let mut used = [false; NB];
+        let mut buckets: [Vec<(usize, usize)>; NB] = Default::default();
         let lw = (1.0 * s).max(1.0);
         for sl in &self.slots {
             if sl.a < 0 || sl.on <= 0.01 {
                 continue;
             }
-            let (a, b) = (&self.sats[sl.a as usize], &self.sats[sl.b as usize]);
             let k = ((sl.on * NB as f32).ceil() as usize).clamp(1, NB) - 1;
-            buckets[k].move_to(a.x * w, a.y * h);
-            buckets[k].line_to(b.x * w, b.y * h);
-            used[k] = true;
+            buckets[k].push((sl.a as usize, sl.b as usize));
         }
-        for k in 0..NB {
-            if used[k] {
-                let on = (k + 1) as f32 / NB as f32;
-                let mut p = Paint::color(hexa("#e4eaff", 0.18 * on)).with_line_width(lw);
-                p.set_line_cap(femtovg::LineCap::Butt);
-                c.stroke_path(&buckets[k], &p);
+        for (k, links) in buckets.iter_mut().enumerate() {
+            if links.is_empty() {
+                continue;
             }
+            // links that meet at a satellite become one line: every subpath is a GL draw
+            let mut path = Path::new();
+            while let Some((a, b)) = links.pop() {
+                path.move_to(self.sats[a].x * w, self.sats[a].y * h);
+                let mut end = b;
+                loop {
+                    path.line_to(self.sats[end].x * w, self.sats[end].y * h);
+                    let Some(i) = links.iter().position(|l| l.0 == end || l.1 == end) else { break };
+                    let (a, b) = links.swap_remove(i);
+                    end = if a == end { b } else { a };
+                }
+            }
+            let on = (k + 1) as f32 / NB as f32;
+            c.stroke_path(&path, &Paint::color(hexa("#e4eaff", 0.18 * on)).with_line_width(lw).with_line_join(LineJoin::Bevel).with_stencil_strokes(false));
         }
-        // hot links (laser messages): glow capsules + cores built as polygons and
-        // batched per colour and brightness level (2 fills per level instead of 2 per link)
+        // hot links (laser messages): glow + core strokes, batched per colour and
+        // brightness level
         const NH: usize = 6;
         let mut glow: [[Option<Path>; NH]; 2] = Default::default();
         let mut core: [[Option<Path>; NH]; 2] = Default::default();
@@ -535,28 +513,27 @@ impl Part for Mesh {
                 continue;
             }
             let k = ((sl.hot * NH as f32).ceil() as usize).clamp(1, NH) - 1;
-            let (ux, uy) = ((x2 - x1) / len, (y2 - y1) / len);
-            capsule(glow[sl.color][k].get_or_insert_with(Path::new), x1, y1, ux, uy, len, 3.5 * s);
-            // core: 2 px bar
+            // the round caps end at the satellites
+            let e = (3.5 * s / len).min(0.49);
+            let (ex, ey) = ((x2 - x1) * e, (y2 - y1) * e);
+            let p = glow[sl.color][k].get_or_insert_with(Path::new);
+            p.move_to(x1 + ex, y1 + ey);
+            p.line_to(x2 - ex, y2 - ey);
             let p = core[sl.color][k].get_or_insert_with(Path::new);
-            let (nx, ny) = (-uy * s, ux * s);
-            p.move_to(x1 - nx, y1 - ny);
-            p.line_to(x2 - nx, y2 - ny);
-            p.line_to(x2 + nx, y2 + ny);
-            p.line_to(x1 + nx, y1 + ny);
-            p.close();
+            p.move_to(x1, y1);
+            p.line_to(x2, y2);
         }
         for ci in 0..2 {
-            for k in 0..NH {
+            for (k, p) in glow[ci].iter().enumerate() {
                 let hot = (k as f32 + 0.5) / NH as f32;
-                if let Some(p) = &glow[ci][k] {
-                    c.fill_path(p, &Paint::color(hexa(LASER[ci], 0.3 * hot)));
+                if let Some(p) = p {
+                    c.stroke_path(p, &Paint::color(hexa(LASER[ci], 0.3 * hot)).with_line_width(7.0 * s).with_line_cap(LineCap::Round).with_stencil_strokes(false));
                 }
             }
-            for k in 0..NH {
+            for (k, p) in core[ci].iter().enumerate() {
                 let hot = (k as f32 + 0.5) / NH as f32;
-                if let Some(p) = &core[ci][k] {
-                    c.fill_path(p, &Paint::color(lighter(LASER[ci], 1.35, hot)));
+                if let Some(p) = p {
+                    c.stroke_path(p, &Paint::color(lighter(LASER[ci], 1.35, hot)).with_line_width(2.0 * s).with_stencil_strokes(false));
                 }
             }
         }
@@ -566,7 +543,7 @@ impl Part for Mesh {
             let sat = &self.sats[u.sat as usize];
             c.save();
             let len = place(c, GROUND.0 * w, GROUND.1 * h, sat.x * w, sat.y * h);
-            rrect(c, 0.0, -3.0 * s, len, 6.0 * s, hexa(LASER[u.color], 0.25 * u.on));
+            rrect(c, 0.0, -3.0 * s, len, 6.0 * s, 3.0 * s, hexa(LASER[u.color], 0.25 * u.on));
             fill_rect(c, 0.0, -0.75 * s, len, 1.5 * s, lighter(LASER[u.color], 1.4, u.on));
             c.restore();
         }

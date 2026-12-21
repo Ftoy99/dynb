@@ -50,7 +50,8 @@ state() {
 }
 start() { (setsid "$here/run.sh" >/dev/null 2>&1 &); sleep 0.5; }
 stop() { pkill -f "$here/run.sh" 2>/dev/null; pkill -TERM -x dynb 2>/dev/null; }
-restart_if_running() { [ -z "$DYNB_TEST" ] && [ "$(state)" != off ] && { stop; sleep 0.5; start; }; return 0; }
+# the new dynb stops the old one once it is on screen (no blank frame)
+restart_if_running() { [ -z "$DYNB_TEST" ] && [ "$(state)" != off ] && start; return 0; }
 # dynb toggles pause on SIGUSR1 (keeps the tray alive)
 toggle_pause() { pkill -USR1 -x dynb; }
 
@@ -469,7 +470,7 @@ case "$1" in
   resume) [ "$(state)" = paused ] && toggle_pause ;;
   start) [ "$(state)" = off ] && start ;;
   stop) stop ;;
-  restart) stop; sleep 0.5; start ;;
+  restart) start ;;
   monitors)
     case "$2" in different | same) ;; *) die "usage: ctl.sh monitors different|same" ;; esac
     setkey MONITORS "$2"; restart_if_running ;;
