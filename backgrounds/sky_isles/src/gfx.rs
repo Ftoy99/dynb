@@ -174,7 +174,6 @@ pub struct Gpu {
     prog: glow::Program,
     vao: glow::VertexArray,
     vbo: glow::Buffer,
-    ibo: glow::Buffer,
     tex: [glow::Texture; 2],
     /// u_t, u_night, u_size
     uni: [Option<glow::UniformLocation>; 3],
@@ -199,7 +198,7 @@ impl Gpu {
             g.uniform_1_i32(g.get_uniform_location(prog, "u_dark").as_ref(), 1);
             // asking for a name waits for the driver, so only once
             let uni = ["u_t", "u_night", "u_size"].map(|n| g.get_uniform_location(prog, n));
-            Gpu { prog, vao, vbo, ibo, tex: [0, 1].map(|m| sheets(g, m)), uni }
+            Gpu { prog, vao, vbo, tex: [0, 1].map(|m| sheets(g, m)), uni }
         }
     }
     pub fn draw(&self, g: &Context, env: &Env, out: &mut Out) {

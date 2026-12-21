@@ -82,6 +82,12 @@ pub fn fill_circle(c: &mut Cv, x: f32, y: f32, r: f32, col: Color) {
     p.circle(x, y, r);
     c.fill_path(&p, &Paint::color(col));
 }
+/// filled rounded rect (femtovg shrinks `r` to what fits)
+pub fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: Color) {
+    let mut p = Path::new();
+    p.rounded_rect(x, y, w, h, r);
+    c.fill_path(&p, &Paint::color(col));
+}
 pub fn line(c: &mut Cv, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Color) {
     let mut p = Path::new();
     p.move_to(x0, y0);
@@ -201,35 +207,6 @@ impl Xf {
     }
     pub fn tr(self, x: f32, y: f32) -> Self {
         self.then(Xf::translate(x, y))
-    }
-    fn p(&self, x: f32, y: f32) -> (f32, f32) {
-        let [a, b, c, d, e, f] = self.0;
-        (a * x + c * y + e, b * x + d * y + f)
-    }
-}
-
-/// Append `src` transformed by `m` to `dst`, so many small same-paint shapes
-/// become one fill (one draw instead of one per shape). Affine maps keep beziers exact.
-pub fn append_xf(dst: &mut Path, src: &Path, m: Xf) {
-    use femtovg::Verb;
-    for v in src.verbs() {
-        match v {
-            Verb::MoveTo(x, y) => {
-                let (x, y) = m.p(x, y);
-                dst.move_to(x, y)
-            }
-            Verb::LineTo(x, y) => {
-                let (x, y) = m.p(x, y);
-                dst.line_to(x, y)
-            }
-            Verb::BezierTo(x1, y1, x2, y2, x, y) => {
-                let ((x1, y1), (x2, y2), (x, y)) = (m.p(x1, y1), m.p(x2, y2), m.p(x, y));
-                dst.bezier_to(x1, y1, x2, y2, x, y)
-            }
-            Verb::Solid => dst.solidity(femtovg::Solidity::Solid),
-            Verb::Hole => dst.solidity(femtovg::Solidity::Hole),
-            Verb::Close => dst.close(),
-        }
     }
 }
 

@@ -74,7 +74,7 @@ fn main() {
     } else {
         let def = bgs.iter().find(|b| b.default).or_else(|| bgs.iter().find(|b| b.id == "koi_pond")).unwrap_or(&bgs[0]);
         for b in &bgs {
-            writeln!(out, "#[path = {:?}]\n#[allow(dead_code)]\npub mod {};", b.mod_rs.display().to_string(), b.module).unwrap();
+            writeln!(out, "#[path = {:?}]\npub mod {};", b.mod_rs.display().to_string(), b.module).unwrap();
         }
         writeln!(out, "pub const DEFAULT: &str = {:?};", def.id).unwrap();
         out += "/// (id, name, version) of every compiled-in background\npub const ALL: &[(&str, &str, &str)] = &[\n";

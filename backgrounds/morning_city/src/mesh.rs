@@ -6,7 +6,7 @@
 use femtovg::{Color, LineCap, LineJoin, Paint, Path};
 
 use super::city::{Atlas, Spr};
-use super::util::{clamp, fill_rect, hexa, rgba, Cv, Rng};
+use super::util::{clamp, fill_rect, hexa, rgba, rrect, Cv, Rng};
 use super::{Env, Part};
 
 const GROUND: (f32, f32) = (0.335, 0.31); // radio tower (groundX, groundY)
@@ -409,11 +409,6 @@ fn ngon(p: &mut Path, x: f32, y: f32, r: f32, n: usize) {
     p.close();
 }
 
-fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, col: Color) {
-    let mut p = Path::new();
-    p.rounded_rect(x, y, w, h, h / 2.0);
-    c.fill_path(&p, &Paint::color(col));
-}
 
 impl Mesh {
     /// bake the satellite sprite and the glint disc for pixel scale `s`
@@ -500,7 +495,7 @@ impl Part for Mesh {
                 }
             }
             let on = (k + 1) as f32 / NB as f32;
-            c.stroke_path(&path, &Paint::color(hexa("#e4eaff", 0.18 * on)).with_line_width(lw).with_line_join(LineJoin::Bevel));
+            c.stroke_path(&path, &Paint::color(hexa("#e4eaff", 0.18 * on)).with_line_width(lw).with_line_join(LineJoin::Bevel).with_stencil_strokes(false));
         }
         // hot links (laser messages): glow + core strokes, batched per colour and
         // brightness level
@@ -532,13 +527,13 @@ impl Part for Mesh {
             for k in 0..NH {
                 let hot = (k as f32 + 0.5) / NH as f32;
                 if let Some(p) = &glow[ci][k] {
-                    c.stroke_path(p, &Paint::color(hexa(LASER[ci], 0.3 * hot)).with_line_width(7.0 * s).with_line_cap(LineCap::Round));
+                    c.stroke_path(p, &Paint::color(hexa(LASER[ci], 0.3 * hot)).with_line_width(7.0 * s).with_line_cap(LineCap::Round).with_stencil_strokes(false));
                 }
             }
             for k in 0..NH {
                 let hot = (k as f32 + 0.5) / NH as f32;
                 if let Some(p) = &core[ci][k] {
-                    c.stroke_path(p, &Paint::color(lighter(LASER[ci], 1.35, hot)).with_line_width(2.0 * s));
+                    c.stroke_path(p, &Paint::color(lighter(LASER[ci], 1.35, hot)).with_line_width(2.0 * s).with_stencil_strokes(false));
                 }
             }
         }
@@ -548,7 +543,7 @@ impl Part for Mesh {
             let sat = &self.sats[u.sat as usize];
             c.save();
             let len = place(c, GROUND.0 * w, GROUND.1 * h, sat.x * w, sat.y * h);
-            rrect(c, 0.0, -3.0 * s, len, 6.0 * s, hexa(LASER[u.color], 0.25 * u.on));
+            rrect(c, 0.0, -3.0 * s, len, 6.0 * s, 3.0 * s, hexa(LASER[u.color], 0.25 * u.on));
             fill_rect(c, 0.0, -0.75 * s, len, 1.5 * s, lighter(LASER[u.color], 1.4, u.on));
             c.restore();
         }

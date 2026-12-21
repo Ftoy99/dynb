@@ -3,10 +3,10 @@
 
 use super::{
     city::{Atlas, BoxCache, Spr},
-    util::{fill_rect, hexa, Cv, Rng},
+    util::{fill_rect, hexa, rrect, Cv, Rng},
     Env, Part,
 };
-use femtovg::{Color, Paint, Path};
+use femtovg::Color;
 
 const DECK_Y: f32 = 0.768;
 const COLORS: [&str; 4] = ["#d9dcec", "#7f8fc4", "#a87f9c", "#56608f"];
@@ -47,11 +47,6 @@ impl Skyway {
     }
 }
 
-fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: femtovg::Color) {
-    let mut p = Path::new();
-    p.rounded_rect(x, y, w, h, r.min(w / 2.0).min(h / 2.0));
-    c.fill_path(&p, &Paint::color(col));
-}
 
 impl Part for Skyway {
     fn resize(&mut self, _env: &Env) {

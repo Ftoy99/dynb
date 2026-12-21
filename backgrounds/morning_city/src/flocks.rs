@@ -1,11 +1,18 @@
 //! Port of common/Flock.qml + sim.js createFlock/spawnFlock/stepFlock (boids flocks).
 
 use super::{
+    city::{Atlas, Spr},
     util::{clamp, hexa, Cv, Rng, Xf},
     Env, Part,
 };
-use femtovg::{Paint, Path};
+use femtovg::{Color, Paint, Path, Quad};
 use std::f32::consts::PI;
+
+/// baked wing poses (flap -1..1) and body angles (-25..25 degrees, 5 degree steps)
+const NF: usize = 13;
+const NR: usize = 11;
+/// largest bird scale (`Bird::size`): cells are baked at it and only scaled down
+const SMAX: f32 = 1.3;
 
 #[derive(Clone, Copy)]
 struct Bird {
@@ -39,6 +46,12 @@ pub struct Flock {
     wait: f32,
     dir: f32,
     active: bool,
+    /// bird masks: row per flap level, NR angles per row; baked for `at_s`
+    at: Atlas,
+    rows: [Spr; NF],
+    at_s: f32,
+    /// cell half size (screen px at scale SMAX)
+    half: f32,
 }
 
 impl Flock {
@@ -65,6 +78,10 @@ impl Flock {
             wait: 0.0,
             dir: 1.0,
             active: false,
+            at: Atlas::default(),
+            rows: [Spr::default(); NF],
+            at_s: 0.0,
+            half: 0.0,
         };
         if !start_active {
             f.wait = f.respawn_min + f.rng.next() * (f.respawn_max - f.respawn_min);
@@ -189,6 +206,7 @@ impl Flock {
 
 impl Part for Flock {
     fn resize(&mut self, env: &Env) {
+        self.at_s = 0.0;
         if env.w > 0.0 && env.h > 0.0 {
             self.aspect = env.w / env.h;
         }
@@ -202,9 +220,32 @@ impl Part for Flock {
         if !self.active {
             return;
         }
-        let col = hexa("#1d2356", 1.0);
-        let paint = Paint::color(col);
-        let sz = self.bird_size * env.s;
+        if self.at_s != env.s {
+            self.bake(c, env.s);
+        }
+        let mut q: Vec<Quad> = Vec::with_capacity(self.birds.len());
+        for p in &self.birds {
+            if !(p.x > -0.05 && p.x < 1.05) {
+                continue;
+            }
+            let rot = clamp(
+                (p.vy / self.aspect).atan2(p.vx.abs()) * 57.3 * if p.vx < 0.0 { -1.0 } else { 1.0 },
+                -25.0,
+                25.0,
+            );
+            let fi = ((p.phase.sin() + 1.0) * 0.5 * (NF - 1) as f32).round() as usize;
+            let ri = ((rot + 25.0) / 50.0 * (NR - 1) as f32).round() as usize;
+            let (x, y, e) = (p.x * env.w, p.y * env.h, self.half * p.size / SMAX);
+            q.push(self.at.quad(self.rows[fi.min(NF - 1)].level(ri.min(NR - 1)), x - e, y - e, x + e, y + e));
+        }
+        // one textured draw for the whole flock instead of a stencil fill of 3 contours per bird
+        self.at.draw(c, q, false, hexa("#1d2356", 1.0));
+    }
+}
+
+impl Flock {
+    fn bake(&mut self, c: &mut Cv, s: f32) {
+        let sz = self.bird_size * s;
         let wh = (sz * 0.2).max(1.2);
         // convex polygons instead of rounded rects: same look at 1-3 px, no bezier
         // flattening; kept as separate convex contours (femtovg would rasterize a
@@ -215,6 +256,14 @@ impl Part for Flock {
         let hw = sz * 0.12;
         let (yt, yb) = (-sz * 0.05, sz * 0.25);
         let body = [(-hw, yt + hw), (0.0, yt), (hw, yt + hw), (hw, yb - hw), (0.0, yb), (-hw, yb - hw)];
+        // every point lies within sz + wh of the bird origin, whatever the pose
+        let half = ((sz + wh) * SMAX).ceil() + 1.0;
+        self.half = half;
+        self.at.begin(((2.0 * half + 2.0) * NR as f32) as u32 + 8);
+        for row in self.rows.iter_mut() {
+            *row = self.at.alloc_levels(2.0 * half, 2.0 * half, NR);
+        }
+        self.at.create(c);
         let add = |all: &mut Path, m: &Xf, pts: &[(f32, f32)]| {
             let [a, b, c, d, e, f] = m.0;
             for (i, &(x, y)) in pts.iter().enumerate() {
@@ -227,25 +276,19 @@ impl Part for Flock {
             }
             all.close();
         };
-        let mut all = Path::new();
-        for p in &self.birds {
-            if !(p.x > -0.05 && p.x < 1.05) {
-                continue;
+        for (fi, row) in self.rows.iter().enumerate() {
+            let flap = fi as f32 / (NF - 1) as f32 * 2.0 - 1.0;
+            for ri in 0..NR {
+                let rot = ri as f32 / (NR - 1) as f32 * 50.0 - 25.0;
+                let m = Xf::translate(half, half).rotate(rot.to_radians()).scale(SMAX, SMAX);
+                // left wing: pivot at right-middle (0, wh/2); right wing: pivot at left-middle
+                let mut all = Path::new();
+                add(&mut all, &m.tr(0.0, r).rotate((18.0 + 32.0 * flap).to_radians()).tr(0.0, -r), &wl);
+                add(&mut all, &m.tr(0.0, r).rotate((-18.0 - 32.0 * flap).to_radians()).tr(0.0, -r), &wr);
+                add(&mut all, &m, &body);
+                self.at.paint(c, row.level(ri), false, |c| c.fill_path(&all, &Paint::color(Color::white())));
             }
-            let flap = p.phase.sin();
-            let rot = clamp(
-                (p.vy / self.aspect).atan2(p.vx.abs()) * 57.3 * if p.vx < 0.0 { -1.0 } else { 1.0 },
-                -25.0,
-                25.0,
-            );
-            let m = Xf::translate(p.x * env.w, p.y * env.h).rotate(rot.to_radians()).scale(p.size, p.size);
-            // left wing: pivot at right-middle (0, wh/2); right wing: pivot at left-middle
-            add(&mut all, &m.tr(0.0, r).rotate((18.0 + 32.0 * flap).to_radians()).tr(0.0, -r), &wl);
-            add(&mut all, &m.tr(0.0, r).rotate((-18.0 - 32.0 * flap).to_radians()).tr(0.0, -r), &wr);
-            add(&mut all, &m, &body);
         }
-        if !all.is_empty() {
-            c.fill_path(&all, &paint);
-        }
+        self.at_s = s;
     }
 }

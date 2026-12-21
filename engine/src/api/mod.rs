@@ -123,11 +123,6 @@ impl World {
         wd.resize(w, h);
         wd
     }
-    /// colour the frame is cleared to before the first part draws
-    pub fn clear_color(mut self, c: femtovg::Color) -> Self {
-        self.clear = c;
-        self
-    }
     pub fn part_names(&self) -> Vec<&'static str> {
         self.parts.iter().map(|(n, _)| *n).collect()
     }

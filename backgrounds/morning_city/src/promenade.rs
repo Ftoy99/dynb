@@ -13,7 +13,7 @@ use super::city::{level, Atlas, Spr as Cell};
 use super::people::People;
 use super::pigeons::Pigeons;
 use super::tree::Tree;
-use super::util::{bake_image, fill_circle, fill_rect, hexa, rgba, Cv, Rng};
+use super::util::{bake_image, fill_circle, fill_rect, hexa, rgba, rrect, Cv, Rng};
 use super::{Env, Part};
 use femtovg::{imgref::Img, rgb::RGBA8, Color, ImageFlags, ImageId, Paint, Path};
 
@@ -203,11 +203,6 @@ fn qt_ellipse(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, col: Color) {
     c.fill_path(&p, &Paint::color(col));
 }
 
-fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: Color) {
-    let mut p = Path::new();
-    p.rounded_rect(x, y, w, h, r);
-    c.fill_path(&p, &Paint::color(col));
-}
 
 /// Promenade.qml `fg` canvas + the flag pole (static, painted once)
 fn paint_fg(c: &mut Cv, seed: u32, w: f32, h: f32) {

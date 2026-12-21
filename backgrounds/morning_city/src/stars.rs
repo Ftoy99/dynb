@@ -3,8 +3,8 @@
 //! baked sprites blitted after the twinkles; a rare shooting star is drawn live.
 
 use super::{
-    city::{Atlas, Spr},
-    util::{ease, fill_rect, hexa, lerp, Cache, Cv, Rng},
+    city::{Atlas, BoxCache, Spr},
+    util::{ease, fill_rect, hexa, lerp, Cv, Rng},
     cosmos::{self, Bodies, Meteor},
     Env, Part,
 };
@@ -32,7 +32,8 @@ pub struct Stars {
     count: usize,
     twinkles: usize,
     opacity: f32,
-    cache: Cache,
+    /// stars + galaxy band: all of it lies above 0.65 h
+    cache: BoxCache,
     tw: Vec<Twinkle>,
     t: f32,
     meteor: Meteor,
@@ -44,7 +45,7 @@ pub struct Stars {
 
 impl Stars {
     pub fn new(seed: u32, count: usize, twinkles: usize, opacity: f32) -> Self {
-        Stars { seed, count, twinkles, opacity, cache: Cache::default(), tw: vec![], t: 0.0, meteor: Meteor::new(), bodies: Bodies::default(), at: Atlas::default(), baked: false }
+        Stars { seed, count, twinkles, opacity, cache: BoxCache::default(), tw: vec![], t: 0.0, meteor: Meteor::new(), bodies: Bodies::default(), at: Atlas::default(), baked: false }
     }
 }
 
@@ -121,7 +122,7 @@ impl Part for Stars {
     fn draw(&mut self, c: &mut Cv, env: &Env) {
         let (w, h, s, op) = (env.w, env.h, env.s, self.opacity);
         let (seed, count) = (self.seed, self.count);
-        self.cache.draw(c, |c| {
+        self.cache.draw(c, (0.0, 0.0, w, 0.65 * h), |c| {
             cosmos::back(c, w, h, s);
             let mut r = Rng::new(seed);
             for _ in 0..count {

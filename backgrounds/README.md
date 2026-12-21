@@ -53,8 +53,7 @@ Pull requests with new backgrounds are welcome. Checklist:
   full-screen effects: the CPU sends a few uniforms, nothing else. Helpers in
   `api::gl` (`program`, `Target`); example: `backgrounds/opal`.
 - `World::new(cfg, w, h, parts)`, parts = `Vec<(&'static str, Box<dyn Part>)>` (`Parts`).
-  Names show in the benchmark and work with `--off name`. `.clear_color(c)` sets the
-  frame clear colour.
+  Names show in the benchmark and work with `--off name`.
 - `Env`: `w`, `h` (pixels), `s` = h / 1440 (design at 1440p, multiply sizes by `s`),
   `t` (scene seconds), `wind` (0.16..0.45), `gust` (gust started this tick),
   `hour` (scene time of day, 0..24: starts at 9, a day lasts 240 s; `--hour 23` holds it),
@@ -63,7 +62,7 @@ Pull requests with new backgrounds are welcome. Checklist:
 - `util`: `Rng` (seeded, deterministic), `clamp`, `lerp`, `ease`, colours `hexa`,
   `rgba`, `hsla`; shapes `fill_rect`, `fill_circle`, `line`;
   `Cache` (paint once, blit each frame), `bake_radial` + `blit_baked` (soft sprite),
-  `Xf` + `append_xf` (many same-paint shapes in one path).
+  `Xf` (affine transform for building paths by hand).
 - `kit` (speed kit, docs in `engine/src/api/kit.rs`): `BoxCache` (Cache for a
   bounding box only), `Atlas` + `Spr` (sprite sheet: bake shapes once, draw any
   number of them as quads in ONE call with `Atlas::draw`), `alloc_levels` +
@@ -124,8 +123,35 @@ CPU, GPU and size. None are in the repo.
 - Static things: paint into a `Cache` (one blit per frame). Invalidate on resize only.
 - Moving soft things (glows, smoke, lights): bake once (`bake_radial` or your own
   offscreen image, made with `bake_image` so it takes no extra memory), then `blit_baked` each frame. Gradients per frame are slow.
-- Many small shapes with the same paint: one `Path` via `append_xf`, one fill.
+- Many small shapes with the same paint: one `Path`, one fill. A path of
+  several contours is still stencil-filled at about 2 GL draws per contour: past a dozen
+  shapes, use an `Atlas` instead.
 - Do not merge concave or overlapping paths into one fill: the stencil pass gets
   slower than separate fills.
 - Keep `step` cheap (no allocation per frame); `draw` should not change state.
 - Check with `ctl.sh bench-check <id>` after a change (baseline first, see Benchmarking).
+
+## Speeding up a background
+
+1. Measure: `ctl.sh bench-baseline`, then read "What takes the CPU time" and the GL draws per
+   part. Draws drive both the part's own time and the flush: cut draws first.
+2. Pick the part with the most draws or CPU ms. Many more draws than items (e.g. 73 draws for
+   12 birds) means per-shape fills or stencil fills: batch them.
+3. Things that rotate, flap or animate through a small range: quantize the pose and bake
+   every pose into an `Atlas` cell (e.g. 13 wing positions x 11 angles), then one quad per
+   item and one `Atlas::draw`. Bake at the largest size and only scale down. `morning_city`
+   `flocks.rs` and `petals.rs` show it.
+4. An `fbo` count above 0 per frame in the detail run (`dynb --bench <id> --detail`) means
+   something is painted offscreen every frame: bake it on resize instead.
+5. Other cheap wins, each measured on `morning_city`:
+   - Thin or opaque strokes redrawn every frame: `Paint::with_stencil_strokes(false)`
+     (1 GL draw per subpath, not 3). Mesh lines: 110 draws to 40.
+   - A full-screen gradient or glow: a `backdrop` shader in the first part, not a `Cache`.
+     Each full-screen `Cache` costs about 35 MB of video memory at 1440p.
+   - Cached art that covers only part of the screen: `BoxCache` over its box, not `Cache`.
+   - Many small baked images: one `Atlas` (or `draw_glyph_commands` with one `Quad` each),
+     never one `fill_rect` with an image paint per item.
+   - Offscreen targets needed only some of the time (e.g. ice in winter): create them when
+     needed and delete them after.
+6. `ctl.sh bench-check <id>`, compare shots side by side (zoomed) for the look, then keep or
+   revert. Bump the background's `version` in `manifest.json`.
