@@ -58,12 +58,21 @@ extern "C" fn on_usr1(_: libc::c_int) {
 
 /// Stop the wallpaper this one replaces (ctl.sh restart, use, update), once this one is on
 /// screen: no blank frame between them, and a new one that fails to start leaves the old running.
+/// start time in clock ticks since boot (field 22 of /proc/PID/stat; comm may hold spaces)
+fn started(pid: &str) -> Option<u64> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    s[s.rfind(')')? + 2..].split(' ').nth(19)?.parse().ok()
+}
+
+/// stop wallpapers started before this one; newer ones win, so quick restarts can't kill each other
 fn retire_others() {
-    let me = std::process::id();
+    let me = (started("self"), std::process::id() as i32);
     let Ok(dir) = std::fs::read_dir("/proc") else { return };
     for e in dir.flatten() {
         let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
-        if pid as u32 == me || std::fs::read_to_string(e.path().join("comm")).map_or(true, |c| c.trim() != "dynb") {
+        if (started(&pid.to_string()), pid) >= me
+            || std::fs::read_to_string(e.path().join("comm")).map_or(true, |c| c.trim() != "dynb")
+        {
             continue;
         }
         // offscreen runs and windows are not wallpapers
@@ -685,7 +694,6 @@ fn main() {
         libc::signal(libc::SIGUSR1, on_usr1 as extern "C" fn(libc::c_int) as libc::sighandler_t);
     }
     if !cfg.window {
-        write_state(false);
         report::write_info(&cfg, None);
     }
     let tray_thread = (!cfg.window).then(|| tray::spawn(sh.clone()));
@@ -767,6 +775,7 @@ fn main() {
         if handoff && (start.elapsed() > publish || app.screens.iter().all(|s| s.frames > 0)) {
             handoff = false;
             retire_others();
+            write_state(paused); // only now: if this one died early, the old one's state stays true
         }
         let el = pub_t.elapsed();
         if el >= publish {
