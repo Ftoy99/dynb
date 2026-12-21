@@ -4,6 +4,11 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-21
+
+### Fixed
+- Using dynb as the lock screen background (swaylock-plugin) killed the desktop wallpaper when the screen locked, so it was gone after unlocking.
+
 ## [1.2.0] - 2026-12-21
 
 ### Changed
@@ -82,7 +87,8 @@ First release.
 - Release-only updates: the app updates from the latest official GitHub release, never from `main`. `ctl.sh migrate` moves an older checkout to the new layout.
 - Release workflow building a `linux-x86_64` tarball for every `vX.Y.Z` tag.
 
-[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/Ftoy99/dynb/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Ftoy99/dynb/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/Ftoy99/dynb/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Ftoy99/dynb/compare/v1.0.0...v1.1.0
