@@ -197,17 +197,15 @@ impl Air {
             let tg = [3usize, 5, 6, 1, 4][(c / 3) as usize % 5];
             let t0 = (t / 100.0).floor() * 100.0 + 100.0 * 0.72 * 0.4;
             let age = t - t0;
-            if (0.0..26.0).contains(&age) {
-                if let Some((sx, sy, ..)) = flight(t0, v) {
-                    let k = age / 26.0;
-                    let e = k * k * (3.0 - 2.0 * k);
-                    let (tx, ty) = (ISLES[tg].x + 20.0, ISLES[tg].y - 20.0 + bob(tg, t));
-                    let (px, py) = (sx + (tx - sx) * e + 18.0 * (age * 0.9).sin(), sy + (ty - sy) * e);
-                    let mut a = at(px, py, z::OVER + py);
-                    a.rot = 0.08 * (age * 0.9).cos();
-                    a.col[3] = (1.0 - k) * 6.0f32.min(1.0).min((1.0 - k) * 8.0).min(age);
-                    out.sprite(self.parcel, a);
-                }
+            if let Some((sx, sy, ..)) = flight(t0, v).filter(|_| (0.0..26.0).contains(&age)) {
+                let k = age / 26.0;
+                let e = k * k * (3.0 - 2.0 * k);
+                let (tx, ty) = (ISLES[tg].x + 20.0, ISLES[tg].y - 20.0 + bob(tg, t));
+                let (px, py) = (sx + (tx - sx) * e + 18.0 * (age * 0.9).sin(), sy + (ty - sy) * e);
+                let mut a = at(px, py, z::OVER + py);
+                a.rot = 0.08 * (age * 0.9).cos();
+                a.col[3] = (1.0 - k) * 6.0f32.min(1.0).min((1.0 - k) * 8.0).min(age);
+                out.sprite(self.parcel, a);
             }
         }
     }
