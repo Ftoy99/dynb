@@ -4,6 +4,8 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
 ### Changed
 - Switching background, installing one and updating DynB no longer blank the screen: the new wallpaper takes over once it is drawn, and if it fails to start the old one keeps running.
 - Morning City: 14% less CPU, 20% less GPU and 12% less video memory per frame, with the same look (2560x1440).
@@ -80,7 +82,8 @@ First release.
 - Release-only updates: the app updates from the latest official GitHub release, never from `main`. `ctl.sh migrate` moves an older checkout to the new layout.
 - Release workflow building a `linux-x86_64` tarball for every `vX.Y.Z` tag.
 
-[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Ftoy99/dynb/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/Ftoy99/dynb/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Ftoy99/dynb/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Ftoy99/dynb/releases/tag/v1.0.0
