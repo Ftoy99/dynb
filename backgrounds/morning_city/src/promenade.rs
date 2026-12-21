@@ -437,11 +437,11 @@ impl Promenade {
         c.scissor(ox, oy, size, size);
         let mut p = Path::new();
         p.move_to(self.flag_top[0].0, self.flag_top[0].1);
-        for a in 1..=n {
-            p.line_to(self.flag_top[a].0, self.flag_top[a].1);
+        for &(x, y) in &self.flag_top[1..=n] {
+            p.line_to(x, y);
         }
-        for b in (0..=n).rev() {
-            p.line_to(self.flag_bot[b].0, self.flag_bot[b].1);
+        for &(x, y) in self.flag_bot[..=n].iter().rev() {
+            p.line_to(x, y);
         }
         p.close();
         c.fill_path(&p, &Paint::linear_gradient(0.0, oy + y0, 0.0, oy + y0 + fh, Color::hex("#ffffff"), Color::hex("#eef0ff")));

@@ -139,11 +139,10 @@ impl Flock {
             let (mut ax, mut ay) = (0.0f32, 0.0f32);
             let (mut cx, mut cy, mut avx, mut avy, mut sx, mut sy) = (0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0);
             let mut cnt = 0.0f32;
-            for j in 0..n {
+            for (j, q) in self.birds.iter().enumerate() {
                 if j == i {
                     continue;
                 }
-                let q = &self.birds[j];
                 let dx = q.x - p.x;
                 let dy = q.y / a - py;
                 let d2 = dx * dx + dy * dy;

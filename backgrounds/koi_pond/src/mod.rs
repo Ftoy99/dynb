@@ -271,7 +271,7 @@ fn collect(pond: &Pond, gpu: &mut Gpu) -> [[f32; 4]; KOI * 2] {
     }
     gpu.foam.data.clear();
     for s in &pond.foam {
-        gpu.foam.data.extend([s.x, s.y, s.size, s.seed * 6.28, s.age + k * sim::TICK / 0.9, 0.0, 0.0, 5.0]);
+        gpu.foam.data.extend([s.x, s.y, s.size, s.seed * std::f32::consts::TAU, s.age + k * sim::TICK / 0.9, 0.0, 0.0, 5.0]);
     }
     gpu.rings.data.clear();
     for r in &pond.rings {
@@ -302,7 +302,7 @@ fn collect(pond: &Pond, gpu: &mut Gpu) -> [[f32; 4]; KOI * 2] {
         let u = f.age / f.life;
         let part = |from: f32, len: f32| clamp((u - from) / len, 0.0, 1.0);
         let size = f.size * part(0.0, 0.06) * (1.0 - 0.7 * part(0.95, 0.05)) + 0.5;
-        gpu.flowers.data.extend([fx, fy, size, rot + f.seed * 6.28, part(0.05, 0.28), part(0.74, 0.2), f.hue, 0.0]);
+        gpu.flowers.data.extend([fx, fy, size, rot + f.seed * std::f32::consts::TAU, part(0.05, 0.28), part(0.74, 0.2), f.hue, 0.0]);
     }
     let (night, snow) = (pond.sky.night, pond.sky.snow);
     if night > 0.0 {

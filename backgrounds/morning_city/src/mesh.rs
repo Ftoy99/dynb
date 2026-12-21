@@ -524,15 +524,15 @@ impl Part for Mesh {
             p.line_to(x2, y2);
         }
         for ci in 0..2 {
-            for k in 0..NH {
+            for (k, p) in glow[ci].iter().enumerate() {
                 let hot = (k as f32 + 0.5) / NH as f32;
-                if let Some(p) = &glow[ci][k] {
+                if let Some(p) = p {
                     c.stroke_path(p, &Paint::color(hexa(LASER[ci], 0.3 * hot)).with_line_width(7.0 * s).with_line_cap(LineCap::Round).with_stencil_strokes(false));
                 }
             }
-            for k in 0..NH {
+            for (k, p) in core[ci].iter().enumerate() {
                 let hot = (k as f32 + 0.5) / NH as f32;
-                if let Some(p) = &core[ci][k] {
+                if let Some(p) = p {
                     c.stroke_path(p, &Paint::color(lighter(LASER[ci], 1.35, hot)).with_line_width(2.0 * s).with_stencil_strokes(false));
                 }
             }
