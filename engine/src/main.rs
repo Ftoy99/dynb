@@ -5,7 +5,6 @@
 //! Idle costs nothing: paused, or no output visible, the loop sleeps in poll()
 //! until the compositor, the tray or a signal wakes it (no timer ticks).
 
-#[allow(dead_code)]
 mod api;
 mod backgrounds;
 mod bench;

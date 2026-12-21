@@ -88,11 +88,12 @@ pub fn rrect(c: &mut Cv, x: f32, y: f32, w: f32, h: f32, r: f32, col: Color) {
     p.rounded_rect(x, y, w, h, r);
     c.fill_path(&p, &Paint::color(col));
 }
+/// straight line, one GL draw (no stencil pass: a single segment never overlaps itself)
 pub fn line(c: &mut Cv, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Color) {
     let mut p = Path::new();
     p.move_to(x0, y0);
     p.line_to(x1, y1);
-    c.stroke_path(&p, &Paint::color(col).with_line_width(width));
+    c.stroke_path(&p, &Paint::color(col).with_line_width(width).with_stencil_strokes(false));
 }
 thread_local! {
     /// (image, its paint handle) of this frame, see `paint_into`

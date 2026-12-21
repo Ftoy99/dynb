@@ -6,7 +6,7 @@
 //! hole, and now and then one meteor line.
 
 use crate::api::kit::{level, Atlas, Spr};
-use crate::api::util::{bake_radial, blit_baked, fill_circle, hexa, Cache, Cv, Rng};
+use crate::api::util::{bake_radial, blit_baked, fill_circle, hexa, line, Cache, Cv, Rng};
 
 /// Star field turns once per this many seconds around the pole (Polaris).
 /// Black hole, galaxies and constellations stay fixed (turning them all was dizzying).
@@ -37,14 +37,6 @@ fn in_sky(c: &mut Cv, env: &Env) {
 }
 use crate::api::{Config, Env, Part, Parts, World};
 use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, Quad, RenderTarget};
-
-/// thin line without the 3-pass stencil stroke (nothing overlaps)
-fn line(c: &mut Cv, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Color) {
-    let mut p = Path::new();
-    p.move_to(x0, y0);
-    p.line_to(x1, y1);
-    c.stroke_path(&p, &Paint::color(col).with_line_width(width).with_stencil_strokes(false));
-}
 
 /// A radial glow baked at `LV` alpha levels into an atlas: every glow of a frame in one draw.
 #[derive(Default)]
