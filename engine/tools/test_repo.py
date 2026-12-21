@@ -1,5 +1,5 @@
 """Keeps the repo clean: CI fails on files that do not belong in it, or that are too big."""
-import json, pathlib, re, subprocess, unittest
+import json, pathlib, re, struct, subprocess, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ALLOWED = [re.compile(p) for p in (
@@ -26,6 +26,26 @@ def limit_kb(path):
     return 250
 
 
+def image_metadata(data):
+    """names of metadata chunks (EXIF, GPS, text, XMP) in a PNG or WebP file"""
+    found = []
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        i = 8
+        while i + 8 <= len(data):
+            n, kind = struct.unpack(">I4s", data[i:i + 8])
+            if kind in (b"eXIf", b"tEXt", b"zTXt", b"iTXt"):
+                found.append(kind.decode())
+            i += 12 + n
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        i = 12
+        while i + 8 <= len(data):
+            kind, n = struct.unpack("<4sI", data[i:i + 8])
+            if kind in (b"EXIF", b"XMP "):
+                found.append(kind.decode())
+            i += 8 + n + (n & 1)
+    return found
+
+
 class Repo(unittest.TestCase):
     def setUp(self):
         out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
@@ -43,6 +63,17 @@ class Repo(unittest.TestCase):
         text = "".join((ROOT / f).read_text() for f in self.files if f.endswith((".md", ".rs")))
         unused = [f for f in self.files if re.search(r"docs/media/|/assets/.*\.png", f) and f.split("/")[-1] not in text]
         self.assertEqual(unused, [], "nothing uses it")
+
+    def test_no_private_data(self):
+        """public repo: no keys, home paths or picture metadata (EXIF can hold GPS and camera)"""
+        bad = []
+        for f in self.files:
+            data = (ROOT / f).read_bytes()
+            if f.endswith((".png", ".webp", ".gif")):
+                bad += [f"{f}: {m}" for m in image_metadata(data)]
+            elif f != "engine/tools/test_repo.py" and re.search(rb"PRIVATE KEY-----|/home/\w+/|/Users/\w+/", data):
+                bad.append(f)
+        self.assertEqual(bad, [], "private data: remove it (images: re-save without metadata)")
 
     def test_index_lists_every_background(self):
         dirs = {f.split("/")[1] for f in self.files if re.fullmatch(r"backgrounds/\w+/manifest\.json", f)}
