@@ -10,7 +10,6 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 [![License: MIT](https://img.shields.io/github/license/Ftoy99/dynb)](LICENSE)
 [![Platform: Hyprland / Wayland](https://img.shields.io/badge/platform-Hyprland%20%7C%20Wayland-7b5cff)](#requirements)
 [![CI](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml)
-[![GitHub stars](https://img.shields.io/github/stars/Ftoy99/dynb?style=social)](https://github.com/Ftoy99/dynb/stargazers)
 
 ![Koi Pond, the default background, animated](docs/media/koi_pond.webp)
 
@@ -200,14 +199,7 @@ Contributions, issues and ideas are welcome: new backgrounds, engine speed-ups, 
 DynB is free and made in spare time. A star is the easiest way to say thanks:<br>
 it helps other Hyprland users find it, and it keeps new backgrounds coming.
 
-[![Star DynB on GitHub](https://img.shields.io/github/stars/Ftoy99/dynb?style=for-the-badge&logo=github&label=Star%20DynB&color=7b5cff)](https://github.com/Ftoy99/dynb/stargazers)
-
-<a href="https://star-history.com/#Ftoy99/dynb&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Ftoy99/dynb&type=Date&theme=dark">
-    <img alt="DynB stars over time" src="https://api.star-history.com/svg?repos=Ftoy99/dynb&type=Date" width="600">
-  </picture>
-</a>
+[![Star DynB on GitHub](https://img.shields.io/badge/%E2%AD%90%20Star%20DynB-on%20GitHub-7b5cff?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ftoy99/dynb)
 
 </div>
 
