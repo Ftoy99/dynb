@@ -10,8 +10,8 @@ pub use crate::Config;
 use util::{Cv, Rng};
 
 /// Length of a scene day and year in seconds: every season has one day and night.
-pub const DAY: f32 = 240.0;
-pub const YEAR: f32 = 960.0;
+const DAY: f32 = 240.0;
+const YEAR: f32 = 960.0;
 /// `Env::t` starts over after this many seconds of scene time (whole days and years). Below
 /// 2^14 s an f32 still resolves 1 ms; later, frames would step unevenly, then race and freeze.
 const WRAP: f64 = 14400.0;
