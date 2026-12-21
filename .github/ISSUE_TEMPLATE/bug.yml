@@ -1,0 +1,34 @@
+name: 🐛 Bug report
+description: Something does not work, looks wrong, or costs too much
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for helping make DynB better! A few details let us reproduce it quickly.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead. Screenshots welcome.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DynB version and background
+      placeholder: "v1.2.0, Koi Pond"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Compositor, GPU and monitors
+      placeholder: "Hyprland 0.52, RX 6650 XT, 2x 2560x1440 at 144 and 60 Hz"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or benchmark
+      description: "`$XDG_RUNTIME_DIR/dynb/rust.log`, or for slowness the table from `ctl.sh bench-copy`."
+      render: text
