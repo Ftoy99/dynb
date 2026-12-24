@@ -297,7 +297,8 @@ impl X {
                     xlib::ReparentNotify if !app.cfg.window && e.reparent.parent != self.root && Self::ours(app, e.reparent.window) => {
                         self.click_through(e.reparent.parent)
                     }
-                    xlib::ConfigureNotify if app.cfg.window => {
+                    // its own size, not the root's
+                    xlib::ConfigureNotify if app.cfg.window && Self::ours(app, e.configure.window) => {
                         let c = e.configure;
                         if let Some(s) = app.screens.first_mut() {
                             (s.w, s.h) = (c.width.max(1) as u32, c.height.max(1) as u32);
