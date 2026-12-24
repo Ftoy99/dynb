@@ -74,8 +74,9 @@ build() {
   if is_sparse && tracked "$DEFAULT_BG" && ! present "$DEFAULT_BG"; then apply_sparse; fi
   [ "$1" = --if-stale ] && ! stale && return 0
   echo "building (log: $rt/build.log)..."
+  : > "$cache/unbuilt" # until a build succeeds
   if (cd "$engine" && CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then
-    touch "$bin"; return 0
+    rm -f "$cache/unbuilt"; touch "$bin"; return 0
   fi
   # a half-finished build may have written the program: keep it stale, so it is built again
   [ -f "$bin" ] && touch -d @0 "$bin"
@@ -233,22 +234,32 @@ local_version() {
 # Public key(s) that sign release tags, one per line. The private key is not on GitHub, so a
 # taken-over account cannot push an update that installed copies accept.
 RELEASE_KEYS="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIbYK5YOELZhhY7FHU/8x8rd5l+OLv1H3U96++rydh+N"
-# signed NAMESPACE SIG < CONTENT: is it signed with a release key?
+# signed NAMESPACE SIG < CONTENT: 0 signed with a release key, 1 it is not, 2 cannot tell here
 signed() {
-  local k rc; k=$(mktemp) || return 1
-  printf '%s\n' "$RELEASE_KEYS" | sed "s/^/dynb-release namespaces=\"$1\" /" > "$k"
+  local k rc; k=$(mktemp) || return 2
+  printf '%s\n' "$RELEASE_KEYS" | sed "s/^/dynb-release namespaces=\"$1\" /" > "$k" || { rm -f "$k"; return 2; }
   ssh-keygen -Y verify -f "$k" -I dynb-release -n "$1" -s "$2" >/dev/null 2>&1; rc=$?
-  rm -f "$k"; return $rc
+  rm -f "$k"
+  # ssh-keygen says 255 for a signature that does not fit; an old or missing one says something else
+  case $rc in 0) return 0 ;; 255) return 1 ;; *) return 2 ;; esac
 }
 # verify_tag TAG: check the signature of a local tag, print the commit it signs.
-# Fails on lightweight, unsigned, wrong-key or renamed tags.
+# Fails on lightweight, unsigned, wrong-key or renamed tags (exit 1), and when this PC
+# cannot check (exit 2).
 verify_tag() (
-  command -v ssh-keygen >/dev/null || { echo "ssh-keygen not found: install openssh to verify updates" >&2; exit 1; }
-  d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT
-  git -C "$repo" cat-file tag "refs/tags/$1" > "$d/raw" 2>/dev/null || { echo "$1 is not a signed tag" >&2; exit 1; }
-  awk -v p="$d/payload" -v s="$d/sig" '/^-----BEGIN SSH SIGNATURE-----$/{on=1} {print > (on ? s : p)}' "$d/raw"
+  command -v ssh-keygen >/dev/null || { echo "ssh-keygen not found: install openssh to verify updates" >&2; exit 2; }
+  d=$(mktemp -d) || exit 2; trap 'rm -rf "$d"' EXIT
+  git -C "$repo" cat-file tag "refs/tags/$1" > "$d/raw" 2>/dev/null || {
+    echo "$1 is not a signed tag" >&2
+    [ "$(git -C "$repo" cat-file -t "refs/tags/$1" 2>/dev/null)" = commit ] && exit 1; exit 2; }
+  awk -v p="$d/payload" -v s="$d/sig" '/^-----BEGIN SSH SIGNATURE-----$/{on=1} {print > (on ? s : p)}' "$d/raw" || exit 2
   [ -s "$d/sig" ] && [ -s "$d/payload" ] || { echo "$1 is not signed" >&2; exit 1; }
-  signed git "$d/sig" < "$d/payload" || { echo "$1 is not signed with the DynB release key" >&2; exit 1; }
+  signed git "$d/sig" < "$d/payload"
+  case $? in
+    0) ;;
+    1) echo "$1 is not signed with the DynB release key" >&2; exit 1 ;;
+    *) echo "cannot check the signature of $1" >&2; exit 2 ;;
+  esac
   # the signed name must match too: an old signed tag cannot be republished as a newer version
   awk -v t="$1" '/^$/{exit} $1=="object"{o=$2} $1=="type"{y=$2} $1=="tag"{n=$2}
     END{ if(y!="commit" || n!=t || o=="") exit 1; print o }' "$d/payload" \
@@ -268,8 +279,11 @@ write_update() { printf 'checked=%s\nahead=%s\nlatest=%s\nresult=%s\n' "$(date +
 last_check() { sed -n "s/^$1=//p" "$cache/update" 2>/dev/null; }
 # a failed check keeps what the last one found; the tray tries again in 15 minutes
 check_failed() { write_update "$(last_check ahead)" "$(last_check latest)" "check failed (offline?)"; echo "check failed (offline?)"; }
-# a release that was refused: the tray does not install it by itself again (`update` by hand still tries)
+# a release that was refused or did not build: the tray does not install it by itself again
+# (the update button and `ctl.sh update` still try)
 refused() { echo "$1" > "$cache/refused"; }
+# a build that failed or was cut off: the sources are newer than the program
+unbuilt() { [ -f "$cache/unbuilt" ] && stale; }
 # result in ~/.cache/dynb/update (read by the tray and the store)
 check() {
   local cur tag ahead=0 msg
@@ -277,15 +291,23 @@ check() {
   if [ "$CHANNEL" = main ]; then
     if git -C "$repo" fetch -q origin main 2>/dev/null; then
       ahead=$(git -C "$repo" rev-list --count "HEAD..origin/main" 2>/dev/null || echo 0)
-      if [ "$ahead" -gt 0 ]; then msg="main: $ahead new commit(s)"; else msg="main: up to date"; fi
+      if [ "$ahead" -gt 0 ]; then msg="main: $ahead new commit(s)"
+      elif unbuilt; then ahead=1; msg="main: not built yet"
+      else msg="main: up to date"; fi
     else check_failed; return 0; fi
     write_update "$ahead" main "$msg"; echo "$msg"; return 0
   fi
   latest_tag > "$rt/tag"; tag=$(cat "$rt/tag")
   HTTP=$(cat "$rt/tag.http" 2>/dev/null)
-  if [ -n "$tag" ] && newer "${tag#v}" "$cur" && prebuilt && ! curl -fsSL --max-time 10 -o /dev/null "$DOWNLOADS/$tag/$(tarball "$tag").sig" 2>/dev/null; then
+  local sig=200
+  if [ -n "$tag" ] && newer "${tag#v}" "$cur" && prebuilt; then
+    sig=$(curl -fsSL --max-time 10 -o /dev/null -w '%{http_code}' "$DOWNLOADS/$tag/$(tarball "$tag").sig" 2>/dev/null)
+    case "$sig" in 200 | 404) ;; *) check_failed; return 0 ;; esac
+  fi
+  if [ "$sig" = 404 ]; then
     msg="$tag is out, its signed download is not ready yet"
   elif [ -n "$tag" ] && newer "${tag#v}" "$cur"; then ahead=1; msg="update available: $tag (you have v$cur)"
+  elif [ -n "$tag" ] && unbuilt; then ahead=1; msg="v$cur is not built yet (log: $rt/build.log)"
   elif [ -n "$tag" ]; then msg="up to date (v$cur)"
   elif [ "$HTTP" = 404 ]; then msg="no release"
   else check_failed; return 0; fi
@@ -311,7 +333,12 @@ pull_source() {
   [ -z "$tag" ] && { echo "no release found (offline?)" >&2; return 1; }
   newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; return 2; }
   git -C "$repo" fetch -q --tags origin || { note "Update failed (offline?)" >&2; return 1; }
-  commit=$(verify_tag "$tag") || { command -v ssh-keygen >/dev/null && refused "$tag"; write_update 0 "$tag" "$tag refused: bad signature"; note "Update refused: $tag is not signed with the DynB release key. Nothing was changed." >&2; return 1; }
+  commit=$(verify_tag "$tag") || {
+    if [ $? = 1 ]; then
+      refused "$tag"; write_update 0 "$tag" "$tag refused: bad signature"
+      note "Update refused: $tag is not signed with the DynB release key. Nothing was changed." >&2
+    else note "Update failed: cannot check the signature of $tag. Nothing was changed." >&2; fi
+    return 1; }
   [ -z "$1" ] || tracked "$1" "$commit" || die "no background \"$1\" in $tag"
   git -C "$repo" checkout -q --detach "$commit" || { note "Update failed (local changes?)" >&2; return 1; }
   write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
@@ -322,6 +349,7 @@ tarball() { echo "dynb-$1-linux-$(uname -m).tar.gz"; }
 # Returns 0 updated, 1 failed, 2 nothing newer.
 update_prebuilt() (
   cur=$(local_version); tag=$(latest_tag)
+  local v
   fail() { note "Update failed: $1. Nothing was changed." >&2; exit 1; }
   reject() { refused "$tag"; fail "$1"; }
   [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || fail "no release found (offline?)"
@@ -333,12 +361,15 @@ update_prebuilt() (
   echo "downloading $tag..."
   curl -fsSL --max-time 30 -o "$tmp/sig" "$DOWNLOADS/$tag/$(tarball "$tag").sig" || fail "$tag has no signed download yet"
   curl -fsSL --max-time 900 -o "$tmp/tar" "$DOWNLOADS/$tag/$(tarball "$tag")" || fail "the download stopped"
-  signed dynb-release "$tmp/sig" < "$tmp/tar" || reject "$tag is not signed with the DynB release key"
+  signed dynb-release "$tmp/sig" < "$tmp/tar"
+  case $? in 0) ;; 1) reject "$tag is not signed with the DynB release key" ;; *) fail "cannot check the signature of $tag" ;; esac
   tar -xzf "$tmp/tar" --no-same-owner -C "$tmp" || fail "cannot unpack $tag"
   new="$tmp/dynb"
   # an old signed file cannot be passed off as a newer version
   [ "$(cat "$new/VERSION")" = "$tag" ] || reject "the download is not $tag"
-  [ "$("$new/engine/target/release/dynb" --version 2>/dev/null)" = "dynb ${tag#v}" ] || reject "$tag does not run on this system"
+  # not starting may be this PC's fault (a missing library), another version number is the release's
+  v=$("$new/engine/target/release/dynb" --version 2>/dev/null) || fail "$tag does not run on this system"
+  [ "$v" = "dynb ${tag#v}" ] || reject "the download is not $tag"
   # VERSION last: an interrupted copy is seen as the old version and done again
   rm "$new/VERSION"
   cp -al --remove-destination "$new/." "$repo/" 2>/dev/null || cp -a --remove-destination "$new/." "$repo/" \
@@ -357,7 +388,7 @@ update() {
   pkg_only
   pull_source
   case $? in 1) return 1 ;; 2) [ "$CHANNEL" = main ] || stale || return 0 ;; esac
-  build || { note "Updated, but the build failed: see $rt/build.log" >&2; return 1; }
+  build || { refused "v$(local_version)"; note "Updated, but the build failed: see $rt/build.log" >&2; return 1; }
   note "DynB updated to v$(local_version)"
   restart_if_running
 }

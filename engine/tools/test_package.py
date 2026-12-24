@@ -20,10 +20,13 @@ NEEDED = (*PROGRAMS, *SCRIPTS, "engine/tools/bench.py", "backgrounds/index.json"
 # GitHub from a folder: the latest release is $SERVE/latest.json, every download a file in $SERVE
 CURL = r"""#!/bin/sh
 out=/dev/null
+code=
+case "$*" in *http_code*) code=1 ;; esac
 while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
 case "$1" in
   */releases/latest) cp "$SERVE/latest.json" "$out" && printf 200 ;;
-  *) cp "$SERVE/${1##*/}" "$out" 2>/dev/null || exit 22 ;;
+  *) cp "$SERVE/${1##*/}" "$out" 2>/dev/null || { [ -z "$code" ] || printf 404; exit 22; }
+     [ -z "$code" ] || printf 200 ;;
 esac
 """
 

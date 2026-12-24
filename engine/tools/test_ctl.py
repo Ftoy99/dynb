@@ -100,6 +100,71 @@ class Ctl(unittest.TestCase):
         self.assertIn("building", self.ctl("update").stdout)
         self.assertNotIn("building", self.ctl("update").stdout)
 
+    def test_a_failed_build_stays_an_available_update(self):
+        self.git_init()
+        self.git("tag", "v1.0.0")
+        self.offer("v1.0.0")
+        made = self.tmp / "target/release/dynb"
+        made.parent.mkdir(parents=True)
+        self.stub("cargo", f'touch "{made}"; chmod +x "{made}"; [ -f "{self.tmp}/works" ]')
+        self.ctl("update", ok=False)
+        self.ctl("check")
+        u = self.update_file()
+        self.assertEqual((u["ahead"], u["latest"]), ("1", "v1.0.0"), u["result"])
+        # the tray leaves it to the button
+        self.assertEqual((self.cache / "refused").read_text(), "v1.0.0\n")
+        (self.tmp / "works").touch()
+        self.ctl("update")
+        self.ctl("check")
+        self.assertEqual(self.update_file()["ahead"], "0")
+
+    def prebuilt(self):
+        (self.repo / ".system").touch()
+        (self.repo / "VERSION").write_text("v1.0.0\n")
+        self.offer("v2.0.0")
+
+    def test_an_unreachable_signature_is_a_failed_check(self):
+        self.prebuilt()
+        (self.serve / f"dynb-v2.0.0-linux-{os.uname().machine}.tar.gz.sig").touch()
+        self.ctl("check")
+        self.assertEqual(self.update_file()["ahead"], "1")
+        # GitHub's API answers, the download server does not
+        self.stub("curl", f'''case "$*" in */releases/latest) while [ "$1" != -o ]; do shift; done; cp "{self.serve}/latest.json" "$2"; printf 200 ;; *) printf 000; exit 7 ;; esac''')
+        self.ctl("check")
+        u = self.update_file()
+        self.assertEqual((u["ahead"], u["latest"], u["result"]), ("1", "v2.0.0", "check failed (offline?)"))
+
+    def test_only_a_wrong_release_is_remembered(self):
+        self.prebuilt()
+        key = self.key("key")
+        self.trust(key)
+        # properly signed, but the wallpaper does not start here (a missing system library)
+        new = self.tmp / "new/dynb"
+        (new / "engine/target/release").mkdir(parents=True)
+        (new / "VERSION").write_text("v2.0.0\n")
+        program = new / "engine/target/release/dynb"
+        program.write_text("#!/bin/sh\nexit 127\n")
+        program.chmod(0o755)
+        tar = self.serve / f"dynb-v2.0.0-linux-{os.uname().machine}.tar.gz"
+        run("tar", "-C", new.parent, "-czf", tar, "dynb")
+        run("ssh-keygen", "-q", "-Y", "sign", "-n", "dynb-release", "-f", key, tar)
+        self.assertIn("does not run", self.ctl("update", ok=False).stderr)
+        self.assertFalse((self.cache / "refused").exists(), "does not run")
+        # an ssh-keygen too old to verify
+        self.stub("ssh-keygen", "exit 1")
+        r = self.ctl("update", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot check the signature", r.stderr)
+        self.assertFalse((self.cache / "refused").exists(), "old ssh-keygen")
+        self.assertEqual((self.repo / "VERSION").read_text(), "v1.0.0\n")
+
+    def test_stop_leaves_an_editor_on_a_plain_path(self):
+        self.repo = self.tmp / "plain"
+        (self.repo / "engine/hyprland").mkdir(parents=True)
+        self.ctl_sh = self.repo / "engine/hyprland/ctl.sh"
+        shutil.copy(ROOT / "engine/hyprland/ctl.sh", self.ctl_sh)
+        self.test_stop_matches_only_the_running_script()
+
     def test_stop_matches_only_the_running_script(self):
         script = self.repo / "engine/hyprland/run.sh"
         script.write_text("#!/usr/bin/env bash\nsleep 30\ntrue\n")
@@ -138,7 +203,7 @@ class Ctl(unittest.TestCase):
                          ("v1.0.3", "not a signed tag"), ("v9.0.0", "does not match the tag name")):
             with self.subTest(tag):
                 r = self.ctl("verify", tag, ok=False)
-                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(r.returncode, 1)  # the release is wrong, not this PC
                 self.assertEqual(r.stdout, "")
                 self.assertIn(why, r.stderr)
 
