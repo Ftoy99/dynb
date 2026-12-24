@@ -1,8 +1,9 @@
-//! Wayland + EGL: one layer-shell surface per output, the pbuffer context for offscreen
-//! runs (`bench`) and the StatusNotifierItem tray.
+//! Wayland + EGL: one layer-shell surface per output (without layer-shell: `x11`), the
+//! pbuffer context for offscreen runs (`bench`) and the StatusNotifierItem tray.
 
 mod bench;
 mod tray;
+mod x11;
 
 pub use bench::*;
 
@@ -40,7 +41,7 @@ use smithay_client_toolkit::{
 use wayland_client::{
     globals::registry_queue_init,
     protocol::{wl_output, wl_surface},
-    Connection, Proxy, QueueHandle,
+    Connection, EventQueue, Proxy, QueueHandle,
 };
 
 use crate::{api, backgrounds, blit_screen, log, report, tray::Shared, write_state, Config};
@@ -100,16 +101,26 @@ struct Gl {
     context: egl::Context,
 }
 
-/// What a scene is shown on: an output's background layer, or a plain window (`--window`).
+impl Gl {
+    /// X visual that windows need for `config`
+    fn visual(&self) -> i32 {
+        self.egl.get_config_attrib(self.display, self.config, egl::NATIVE_VISUAL_ID).expect("EGL visual")
+    }
+}
+
+/// What a scene is shown on: an output's background layer, a plain window (`--window`),
+/// or an X11 window (either of the two).
 enum Surf {
     Layer(LayerSurface),
     Window(Window),
+    X11(x11::Win),
 }
 impl Surf {
-    fn wl_surface(&self) -> &wl_surface::WlSurface {
+    fn wl_surface(&self) -> Option<&wl_surface::WlSurface> {
         match self {
-            Surf::Layer(l) => l.wl_surface(),
-            Surf::Window(w) => w.wl_surface(),
+            Surf::Layer(l) => Some(l.wl_surface()),
+            Surf::Window(w) => Some(w.wl_surface()),
+            Surf::X11(_) => None,
         }
     }
 }
@@ -122,7 +133,7 @@ struct Screen {
     h: u32,
     scale: i32,
     configured: bool,
-    /// compositor asked for a frame (surface visible) since last draw
+    /// compositor asked for a frame (surface visible) since last draw; X11: not covered
     frame_ok: bool,
     wl_egl: Option<wayland_egl::WlEglSurface>,
     egl_surface: Option<egl::Surface>,
@@ -134,21 +145,35 @@ struct Screen {
 }
 
 impl Screen {
+    fn new(output: Option<wl_output::WlOutput>, layer: Surf) -> Self {
+        Screen {
+            output, layer, w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
+            wl_egl: None, egl_surface: None, size: (0, 0), world: None, frames: 0,
+        }
+    }
+
     /// ask for the next frame callback and show the drawn buffer (`es` must be current)
-    fn present(&mut self, gl: &Gl, es: egl::Surface, qh: &QueueHandle<App>) {
-        self.frame_ok = false;
-        let surf = self.layer.wl_surface();
-        surf.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surf.clone()));
+    fn present(&mut self, gl: &Gl, es: egl::Surface, qh: Option<&QueueHandle<App>>) {
+        if let (Some(surf), Some(qh)) = (self.layer.wl_surface(), qh) {
+            self.frame_ok = false;
+            surf.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surf.clone()));
+        }
         let _ = gl.egl.swap_buffers(gl.display, es);
         self.frames += 1;
     }
 }
 
-struct App {
+/// The Wayland globals; None on X11, where none of the handlers below ever runs.
+struct Wl {
     registry_state: RegistryState,
     output_state: OutputState,
     compositor: CompositorState,
     layer_shell: LayerShell,
+    qh: QueueHandle<App>,
+}
+
+struct App {
+    wl: Option<Wl>,
     gl: Gl,
     screens: Vec<Screen>,
     /// one femtovg canvas (renderer, shaders, images) shared by all outputs
@@ -166,14 +191,14 @@ struct App {
     gpu: Option<(String, String)>,
 }
 
-fn init_gl(conn: &Connection) -> Gl {
+/// `alpha`: 8 on Wayland; 0 on X11, where alpha would pick a see-through window.
+fn init_gl(native: egl::NativeDisplayType, alpha: i32) -> Gl {
     let egl = Rc::new(egl::Instance::new(egl::Static));
-    let display = unsafe { egl.get_display(conn.backend().display_ptr() as *mut c_void) }
-        .expect("eglGetDisplay");
+    let display = unsafe { egl.get_display(native) }.expect("eglGetDisplay");
     egl.initialize(display).expect("eglInitialize");
     egl.bind_api(egl::OPENGL_ES_API).expect("bind GLES");
     let attrs = [
-        egl::RED_SIZE, 8, egl::GREEN_SIZE, 8, egl::BLUE_SIZE, 8, egl::ALPHA_SIZE, 8,
+        egl::RED_SIZE, 8, egl::GREEN_SIZE, 8, egl::BLUE_SIZE, 8, egl::ALPHA_SIZE, alpha,
         egl::STENCIL_SIZE, 8, egl::SURFACE_TYPE, egl::WINDOW_BIT,
         egl::RENDERABLE_TYPE, egl::OPENGL_ES3_BIT, egl::NONE,
     ];
@@ -184,43 +209,48 @@ fn init_gl(conn: &Connection) -> Gl {
 }
 
 impl App {
+    fn new(cfg: Config, gl: Gl, wl: Option<Wl>) -> Self {
+        App { wl, gl, screens: vec![], canvas: None, glc: None, worlds: vec![], cfg, exit: false, u: report::Usage::default(), gpu: None }
+    }
+
+    /// only reachable from Wayland events
+    fn wl(&mut self) -> &mut Wl {
+        self.wl.as_mut().expect("wayland")
+    }
+
     fn add_output(&mut self, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
         if self.cfg.window || self.screens.iter().any(|s| s.output.as_ref() == Some(&output)) {
             return;
         }
-        let surface = self.compositor.create_surface(qh);
+        let wl = self.wl.as_ref().expect("wayland");
+        let surface = wl.compositor.create_surface(qh);
         // never take input: empty input region
-        if let Ok(region) = smithay_client_toolkit::compositor::Region::new(&self.compositor) {
+        if let Ok(region) = smithay_client_toolkit::compositor::Region::new(&wl.compositor) {
             surface.set_input_region(Some(region.wl_region()));
         }
-        let layer = self.layer_shell.create_layer_surface(qh, surface, Layer::Background, Some("dynb"), Some(&output));
+        let layer = wl.layer_shell.create_layer_surface(qh, surface, Layer::Background, Some("dynb"), Some(&output));
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.set_size(0, 0);
         layer.commit();
-        self.screens.push(Screen {
-            output: Some(output), layer: Surf::Layer(layer), w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
-            wl_egl: None, egl_surface: None, size: (0, 0), world: None, frames: 0,
-        });
+        self.screens.push(Screen::new(Some(output), Surf::Layer(layer)));
     }
 
     fn add_window(&mut self, qh: &QueueHandle<Self>, shell: &XdgShell) {
-        let surface = self.compositor.create_surface(qh);
+        let surface = self.wl().compositor.create_surface(qh);
         let win = shell.create_window(surface, WindowDecorations::None, qh);
         win.set_title(format!("DynB {}", self.cfg.preset));
         win.set_app_id(format!("dynb-{}", self.cfg.preset));
         win.commit();
-        self.screens.push(Screen {
-            output: None, layer: Surf::Window(win), w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
-            wl_egl: None, egl_surface: None, size: (0, 0), world: None, frames: 0,
-        });
+        self.screens.push(Screen::new(None, Surf::Window(win)));
     }
 
     fn screen_name(&self, s: &Screen) -> String {
-        match &s.output {
-            Some(o) => self.output_state.info(o).and_then(|i| i.name).unwrap_or_else(|| "?".into()),
-            None => "window".into(),
+        match (&s.layer, &s.output) {
+            (Surf::X11(w), _) => w.name.clone(),
+            (_, Some(o)) => self.wl.as_ref().and_then(|w| w.output_state.info(o)).and_then(|i| i.name).unwrap_or_else(|| "?".into()),
+            (_, None) => "window".into(),
         }
     }
 
@@ -240,16 +270,18 @@ impl App {
         if bw <= 0 || bh <= 0 {
             return;
         }
-        if s.wl_egl.is_none() {
-            let wl_egl = wayland_egl::WlEglSurface::new(s.layer.wl_surface().id(), bw, bh).expect("wl_egl_window");
-            let es = unsafe {
-                gl.egl.create_window_surface(gl.display, gl.config, wl_egl.ptr() as egl::NativeWindowType, None)
-            }
-            .expect("eglCreateWindowSurface");
-            s.wl_egl = Some(wl_egl);
+        if s.egl_surface.is_none() {
+            let native = match &s.layer {
+                Surf::X11(w) => w.id as egl::NativeWindowType,
+                wayland => {
+                    let surf = wayland.wl_surface().expect("wayland");
+                    s.wl_egl.insert(wayland_egl::WlEglSurface::new(surf.id(), bw, bh).expect("wl_egl_window")).ptr() as egl::NativeWindowType
+                }
+            };
+            let es = unsafe { gl.egl.create_window_surface(gl.display, gl.config, native, None) }.expect("eglCreateWindowSurface");
             s.egl_surface = Some(es);
         } else if let Some(we) = &s.wl_egl {
-            we.resize(bw, bh, 0, 0);
+            we.resize(bw, bh, 0, 0); // an X11 window's surface follows by itself
         }
         gl.egl.make_current(gl.display, s.egl_surface, s.egl_surface, Some(gl.context)).expect("make_current");
         let _ = gl.egl.swap_interval(gl.display, 0);
@@ -300,8 +332,9 @@ impl App {
         self.screens.iter().any(|s| s.configured && s.frame_ok && s.egl_surface.is_some())
     }
 
-    fn render(&mut self, dt: f32, qh: &QueueHandle<Self>) {
+    fn render(&mut self, dt: f32) {
         let gl = &self.gl;
+        let qh = self.wl.as_ref().map(|w| &w.qh);
         let (Some(canvas), Some(glc)) = (self.canvas.as_mut(), self.glc.as_ref()) else { return };
         let mut drew = false;
         for (k, world) in self.worlds.iter_mut().enumerate() {
@@ -364,7 +397,7 @@ impl App {
 
 impl CompositorHandler for App {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, f: i32) {
-        if let Some(i) = self.screens.iter().position(|s| s.layer.wl_surface() == surface) {
+        if let Some(i) = self.screens.iter().position(|s| s.layer.wl_surface() == Some(surface)) {
             self.screens[i].scale = f.max(1);
             surface.set_buffer_scale(f.max(1));
             if self.screens[i].configured {
@@ -374,7 +407,7 @@ impl CompositorHandler for App {
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
-        if let Some(s) = self.screens.iter_mut().find(|s| s.layer.wl_surface() == surface) {
+        if let Some(s) = self.screens.iter_mut().find(|s| s.layer.wl_surface() == Some(surface)) {
             s.frame_ok = true;
         }
     }
@@ -384,7 +417,7 @@ impl CompositorHandler for App {
 
 impl OutputHandler for App {
     fn output_state(&mut self) -> &mut OutputState {
-        &mut self.output_state
+        &mut self.wl().output_state
     }
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
         self.add_output(qh, output);
@@ -430,7 +463,7 @@ impl WindowHandler for App {
 
 impl ProvidesRegistryState for App {
     fn registry(&mut self) -> &mut RegistryState {
-        &mut self.registry_state
+        &mut self.wl().registry_state
     }
     registry_handlers![OutputState];
 }
@@ -438,32 +471,30 @@ impl ProvidesRegistryState for App {
 delegate_registry!(App);
 smithay_client_toolkit::delegate_dispatch2!(App);
 
-/// The wallpaper (or `--window`): runs until quit.
-pub fn run(cfg: Config, start: Instant) {
-    let conn = Connection::connect_to_env().expect("no wayland display");
-    let (globals, mut queue) = registry_queue_init(&conn).expect("registry");
+/// Where windows come from and events arrive.
+enum Desktop {
+    Wayland(Connection, EventQueue<App>),
+    X11(Box<x11::X>),
+}
+
+/// A Wayland desktop with layer-shell, with its windows made; None to use X11 instead.
+fn wayland(cfg: &Config) -> Option<(Desktop, App)> {
+    let conn = Connection::connect_to_env().ok()?;
+    let (globals, mut queue) = registry_queue_init::<App>(&conn).ok()?;
     let qh = queue.handle();
-    let compositor = CompositorState::bind(&globals, &qh).expect("wl_compositor");
-    let layer_shell = LayerShell::bind(&globals, &qh).expect("wlr layer shell");
-    let gl = init_gl(&conn);
-    let mut app = App {
+    let layer_shell = LayerShell::bind(&globals, &qh).ok()?;
+    let wl = Wl {
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
-        compositor,
+        compositor: CompositorState::bind(&globals, &qh).expect("wl_compositor"),
         layer_shell,
-        gl,
-        screens: vec![],
-        canvas: None,
-        glc: None,
-        worlds: vec![],
-        cfg: cfg.clone(),
-        exit: false,
-        u: report::Usage::default(),
-        gpu: None,
+        qh: qh.clone(),
     };
+    let gl = init_gl(conn.backend().display_ptr() as egl::NativeDisplayType, 8);
+    let mut app = App::new(cfg.clone(), gl, Some(wl));
     // outputs known at start
     queue.roundtrip(&mut app).expect("roundtrip");
-    let outs: Vec<_> = app.output_state.outputs().collect();
+    let outs: Vec<_> = app.wl().output_state.outputs().collect();
     for o in outs {
         app.add_output(&qh, o);
     }
@@ -471,6 +502,28 @@ pub fn run(cfg: Config, start: Instant) {
         let shell = XdgShell::bind(&globals, &qh).expect("xdg shell");
         app.add_window(&qh, &shell);
     }
+    Some((Desktop::Wayland(conn, queue), app))
+}
+
+fn x11(cfg: &Config) -> Option<(Desktop, App)> {
+    let x = x11::X::open()?;
+    log::write("drawing through X11: no wlr-layer-shell here");
+    let mut app = App::new(cfg.clone(), init_gl(x.native_display(), 0), None);
+    if cfg.window {
+        x.add_window(&mut app);
+    } else {
+        x.sync_monitors(&mut app);
+    }
+    Some((Desktop::X11(Box::new(x)), app))
+}
+
+/// The wallpaper (or `--window`): runs until quit.
+pub fn run(cfg: Config, start: Instant) {
+    let Some((mut desktop, mut app)) = wayland(&cfg).or_else(|| x11(&cfg)) else {
+        log::write("stopped: no desktop to draw on (no wlr-layer-shell, no X server)");
+        eprintln!("dynb: no desktop to draw on. It needs a Wayland desktop with wlr-layer-shell (Hyprland, KDE Plasma, Sway, labwc, Wayfire, river, niri, COSMIC) or X11 / XWayland (GNOME, Cinnamon, XFCE).");
+        std::process::exit(1);
+    };
 
     let sh = Arc::new(Shared {
         paused: AtomicBool::new(false),
@@ -530,7 +583,7 @@ pub fn run(cfg: Config, start: Instant) {
             next = Instant::now();
         }
         let sim_dt = cfg.speed / cur_fps as f32;
-        let _ = conn.flush();
+        desktop.flush();
         let now = Instant::now();
         // One wakeup per drawn frame: before the tick only the wake pipe is
         // watched (compositor events wait at most one frame); at the tick the
@@ -545,8 +598,8 @@ pub fn run(cfg: Config, start: Instant) {
             Some(Some(Duration::ZERO))
         };
         let ok = match wait {
-            None => pump(&mut queue, &mut app, wake[0], false, Some(next - now)),
-            Some(t) => pump(&mut queue, &mut app, wake[0], true, t),
+            None => desktop.pump(&mut app, wake[0], false, Some(next - now)),
+            Some(t) => desktop.pump(&mut app, wake[0], true, t),
         };
         if !ok {
             break;
@@ -556,13 +609,13 @@ pub fn run(cfg: Config, start: Instant) {
         }
         if !app.any_ready() {
             let left = publish.saturating_sub(pub_t.elapsed());
-            if !pump(&mut queue, &mut app, wake[0], true, Some(left)) {
+            if !desktop.pump(&mut app, wake[0], true, Some(left)) {
                 break;
             }
         }
         if app.any_ready() {
             let now = Instant::now();
-            app.render(sim_dt, &qh);
+            app.render(sim_dt);
             next += period;
             if next < now {
                 next = now + period; // fell behind (or was hidden): don't burst
@@ -616,22 +669,12 @@ pub fn run(cfg: Config, start: Instant) {
     });
 }
 
-/// Sleep in poll() on the wake pipe and (`wl`) the Wayland socket, at most
-/// `timeout` (None = until woken), then read and dispatch what came.
-/// False when the connection is gone.
-fn pump(queue: &mut wayland_client::EventQueue<App>, app: &mut App, wake_fd: i32, wl: bool, timeout: Option<Duration>) -> bool {
-    let guard = if wl {
-        match queue.prepare_read() {
-            Some(g) => Some(g),
-            // events already queued: dispatch them, don't sleep
-            None => return queue.dispatch_pending(app).is_ok(),
-        }
-    } else {
-        None
-    };
+/// Sleep in poll() on the wake pipe and `fd` (-1 = none), at most `timeout`
+/// (None = until woken). True when `fd` has something to read.
+fn sleep(wake_fd: i32, fd: i32, timeout: Option<Duration>) -> bool {
     let mut pfd = [
         libc::pollfd { fd: wake_fd, events: libc::POLLIN, revents: 0 },
-        libc::pollfd { fd: guard.as_ref().map_or(-1, |g| g.connection_fd().as_raw_fd()), events: libc::POLLIN, revents: 0 },
+        libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
     ];
     // round up: a timer that fires a hair early would cost a second wakeup
     let ms = timeout.map_or(-1, |t| (t.as_micros().div_ceil(1000)).min(i32::MAX as u128) as i32);
@@ -640,11 +683,51 @@ fn pump(queue: &mut wayland_client::EventQueue<App>, app: &mut App, wake_fd: i32
         let mut buf = [0u8; 64];
         while unsafe { libc::read(wake_fd, buf.as_mut_ptr() as *mut c_void, buf.len()) } > 0 {}
     }
-    if let Some(g) = guard
-        && r > 0 && pfd[1].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0
-            && let Err(wayland_client::backend::WaylandError::Io(e)) = g.read()
-                && e.kind() != std::io::ErrorKind::WouldBlock {
-                    return false;
+    r > 0 && pfd[1].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0
+}
+
+impl Desktop {
+    fn flush(&self) {
+        if let Desktop::Wayland(conn, _) = self {
+            let _ = conn.flush();
+        } // X11: `pending` flushes
+    }
+
+    /// Sleep on the wake pipe and (`listen`) the desktop's socket, at most `timeout`,
+    /// then handle what came. False when the connection is gone.
+    fn pump(&mut self, app: &mut App, wake_fd: i32, listen: bool, timeout: Option<Duration>) -> bool {
+        match self {
+            Desktop::Wayland(_, queue) => {
+                let guard = if listen {
+                    match queue.prepare_read() {
+                        Some(g) => Some(g),
+                        // events already queued: dispatch them, don't sleep
+                        None => return queue.dispatch_pending(app).is_ok(),
+                    }
+                } else {
+                    None
+                };
+                let fd = guard.as_ref().map_or(-1, |g| g.connection_fd().as_raw_fd());
+                if sleep(wake_fd, fd, timeout)
+                    && let Some(g) = guard
+                        && let Err(wayland_client::backend::WaylandError::Io(e)) = g.read()
+                            && e.kind() != std::io::ErrorKind::WouldBlock {
+                                return false;
+                            }
+                queue.dispatch_pending(app).is_ok()
+            }
+            // a lost X connection ends the process inside Xlib
+            Desktop::X11(x) => {
+                if !listen {
+                    sleep(wake_fd, -1, timeout);
+                    return true;
                 }
-    queue.dispatch_pending(app).is_ok()
+                if !x.pending() {
+                    sleep(wake_fd, x.fd(), timeout);
+                }
+                x.dispatch(app);
+                true
+            }
+        }
+    }
 }

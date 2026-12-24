@@ -18,14 +18,16 @@ pub struct Offscreen {
     _egl: Rc<Egl>,
     pub canvas: Canvas<OpenGl>,
     pub glc: glow::Context,
-    _conn: Connection,
+    _conn: Option<Connection>,
 }
 impl Offscreen {
     /// `count` installs the GL call counters
     pub fn new(w: u32, h: u32, count: bool) -> Self {
-        let conn = Connection::connect_to_env().expect("no wayland display");
+        // no Wayland: EGL's default display, the X server
+        let conn = Connection::connect_to_env().ok();
+        let native = conn.as_ref().map_or(egl::DEFAULT_DISPLAY, |c| c.backend().display_ptr() as egl::NativeDisplayType);
         let egl = Rc::new(egl::Instance::new(egl::Static));
-        let display = unsafe { egl.get_display(conn.backend().display_ptr() as *mut c_void) }.expect("display");
+        let display = unsafe { egl.get_display(native) }.expect("no display");
         egl.initialize(display).expect("init");
         egl.bind_api(egl::OPENGL_ES_API).unwrap();
         let attrs = [

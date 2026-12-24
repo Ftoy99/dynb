@@ -17,6 +17,8 @@ libc = "0.2.191"
 smithay-client-toolkit = "0.21.1"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-egl = "0.32.11"
+# the X11 backend: loads libX11 and friends at run time, so Wayland-only systems need none
+x11-dl = "2.21"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
