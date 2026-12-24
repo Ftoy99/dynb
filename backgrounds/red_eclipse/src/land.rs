@@ -12,7 +12,7 @@ fn bump(x: f32, c: f32, w: f32) -> f32 {
 }
 
 /// ridge height (fraction of screen height) of layer 0 (far) .. 2 (front) at x (fraction of
-/// width); layers 0 and 1 are mirrored in `comp.frag` (without the clamp), keep them the same
+/// width); all three are repeated in `comp.frag` (without the clamp), keep them the same
 pub fn ridge(layer: usize, x: f32, wide: f32, k: f32) -> f32 {
     let u = x * wide;
     let n = |f: f32, p: f32| (u * f + p + k).sin();
@@ -29,10 +29,15 @@ const COUNT: usize = 3;
 /// the knoll pine's height (fraction of screen height) and how far above its foot (in tree
 /// heights) its highest needle can get
 const TREE: f32 = 0.33;
-#[cfg(test)]
 const TREE_REACH: f32 = 1.2;
+const KNOLL_REACH: f32 = TREE * TREE_REACH;
 /// tallest small pine per layer (fraction of screen height)
 const PINES: [f32; 3] = [0.032, 0.060, 0.13];
+/// the hills are cut into this many columns, each only as tall as its own ridge and pines
+/// need: much less empty picture to keep and to blend
+const COLS: usize = 4;
+/// a cell and where on screen it goes
+type Piece = (Spr, f32, f32);
 /// how far the two far shores melt into the water (fraction of height)
 const FADE: [f32; 2] = [0.010, 0.016];
 /// cell boxes (fraction of height): top and bottom of each hill, then of each rim
@@ -44,7 +49,7 @@ pub fn lie() -> f32 {
 }
 
 /// a ragged spruce: uneven boughs, some missing, a crooked tip
-fn pine(c: &mut Cv, x: f32, base: f32, h: f32, r: &mut Rng, paint: &Paint) {
+fn pine(c: &mut Cv, x: f32, base: f32, h: f32, r: &mut Rng, paint: &Paint, seen: bool) {
     let tiers = 7 + (r.next() * 5.0) as usize;
     let lean = r.range(-0.11, 0.11) * h;
     let broad = r.range(0.12, 0.27);
@@ -72,7 +77,9 @@ fn pine(c: &mut Cv, x: f32, base: f32, h: f32, r: &mut Rng, paint: &Paint) {
         p.line_to(notch.0, notch.1);
     }
     p.close();
-    c.fill_path(&p, paint);
+    if seen {
+        c.fill_path(&p, paint);
+    }
 }
 
 /// long soft dabs that follow the slope, so the hills are painted too
@@ -193,8 +200,8 @@ fn old_pine(c: &mut Cv, x: f32, base: f32, h: f32, paint: &Paint) {
 #[derive(Default)]
 pub struct Land {
     atlas: Atlas,
-    hills: [Spr; 3],
-    rims: [Spr; 3],
+    hills: [Vec<Piece>; 3],
+    rims: [Vec<Piece>; 3],
     puff: Spr,
     dirty: bool,
     ready: bool,
@@ -205,12 +212,74 @@ impl Land {
         let (w, h, s) = (env.w, env.h, env.s);
         let wide = w / h;
         let k = lie();
-        self.atlas.begin(w as u32 + 2);
+        // the rows of layer `i` that column `x0..x1` covers, counted from the layer's cell top
+        let rows = |i: usize, x0: f32, x1: f32, rim: bool| {
+            // a little past the column, for pines rooted just outside it
+            let (a, b) = (x0 / w - 0.05 * h / w, x1 / w + 0.05 * h / w);
+            let (mut hi, mut lo) = (1.0f32, 0.0f32);
+            for n in 0..=64 {
+                let y = ridge(i, (a + (b - a) * n as f32 / 64.0).clamp(0.0, 1.0), wide, k);
+                (hi, lo) = (hi.min(y), lo.max(y));
+            }
+            let (cell, top, low) = if rim {
+                (RIM[i], hi - 0.006, (lo + 0.006).min(RIM[i].1))
+            } else {
+                // the woods are low toward the middle; the front layer has none there at all
+                let outer = x0 == 0.0 || x1 == w;
+                let mut above = if outer { PINES[i] * 1.4 } else if i < 2 { PINES[i] * 0.8 } else { 0.02 };
+                if i == 2 && x0 == 0.0 {
+                    above = KNOLL_REACH;
+                }
+                (HILL[i], hi - above, HILL[i].1)
+            };
+            let y0 = ((top - cell.0) * h).floor().max(0.0);
+            (y0, ((low - cell.0) * h).ceil().min((h * (cell.1 - cell.0)).ceil()).max(y0 + 1.0))
+        };
+        let cw = (w / COLS as f32).ceil();
+        // The far ridge stays one full-width picture. femtovg draws its thin pines soft only
+        // for the first 256 thin shapes of a frame; painting it column by column repeats them
+        // and the rest turn into hard blocks.
+        let far = rows(0, 0.0, w, false);
+        let mut cells = Vec::new();
         for i in 0..COUNT {
-            self.hills[i] = self.atlas.alloc(w, h * (HILL[i].1 - HILL[i].0));
-            self.rims[i] = self.atlas.alloc(w, h * (RIM[i].1 - RIM[i].0));
+            for rim in [false, true] {
+                for j in 0..COLS {
+                    if i == 0 && !rim {
+                        continue;
+                    }
+                    let (x0, x1) = (j as f32 * cw, ((j + 1) as f32 * cw).min(w));
+                    let (y0, y1) = rows(i, x0, x1, rim);
+                    cells.push((i, rim, x0, y0, x1 - x0, y1 - y0));
+                }
+            }
         }
-        self.puff = self.atlas.alloc(128.0, 128.0);
+        // stacked in lanes, tallest first into the shortest lane
+        cells.sort_by(|a, b| b.5.total_cmp(&a.5));
+        let mut lanes = [far.1 - far.0 + 2.0; COLS]; // below the far ridge
+        let spots: Vec<(usize, f32)> = cells.iter().map(|cell| {
+            let l = (0..COLS).min_by(|&a, &b| lanes[a].total_cmp(&lanes[b])).unwrap_or(0);
+            let y = lanes[l];
+            lanes[l] += cell.5 + 2.0;
+            (l, y)
+        }).collect();
+        // the mist's puff takes the shortest lane
+        let l = (0..COLS).min_by(|&a, &b| lanes[a].total_cmp(&lanes[b])).unwrap_or(0);
+        let puff = (l as f32 * (cw + 2.0), lanes[l]);
+        lanes[l] += 130.0;
+        let (bw, bh) = ((cw + 2.0) * COLS as f32, lanes.iter().fold(0.0f32, |a, &b| a.max(b)));
+        self.atlas.begin(bw as u32 + 2);
+        let block = self.atlas.alloc(bw, bh);
+        self.puff = Spr { x: block.x + puff.0, y: block.y + puff.1, w: 128.0, h: 128.0 };
+        (self.hills, self.rims) = Default::default();
+        let mut todo = Vec::with_capacity(cells.len());
+        let placed = cells.into_iter().zip(spots).map(|(c, (l, y))| (c, l as f32 * (cw + 2.0), y));
+        let far = ((0, false, 0.0, far.0, w, far.1 - far.0), 0.0, 0.0);
+        for ((i, rim, x0, y0, pw, ph), x, y) in std::iter::once(far).chain(placed) {
+            let cell = Spr { x: block.x + x, y: block.y + y, w: pw, h: ph };
+            let top = ((if rim { RIM[i] } else { HILL[i] }).0 * h).floor();
+            if rim { &mut self.rims[i] } else { &mut self.hills[i] }.push((cell, x0, top + y0));
+            todo.push((i, rim, cell, x0, y0));
+        }
         self.atlas.create(c);
         self.atlas.paint(c, self.puff, false, |c| paint_puff(c, 128.0, &[(0.0, 1.0), (0.5, 0.45), (1.0, 0.0)], 1.0));
         let colours = [("#0a1b25", "#20111e"), ("#050f16", "#090d15"), ("#020709", "#030609")];
@@ -224,11 +293,13 @@ impl Land {
             let top = HILL[i].0 * h;
             let low = HILL[i].1 * h - top;
             let fill = Paint::linear_gradient(0.0, h * [0.57, 0.66, 0.90][i] - top, 0.0, low, hexa(colours[i].0, 1.0), hexa(colours[i].1, 1.0));
-            let mut r = Rng::new(31 + i as u32);
             let mut fill = fill;
             fill.set_anti_alias(i != 1); // the headlands are flat (empty) in mid water
-            self.atlas.paint(c, self.hills[i], false, |c| {
-                c.scissor(0.0, 0.0, w, self.hills[i].h);
+            for &(_, _, cell, x0, y0) in todo.iter().filter(|p| p.0 == i && !p.1) {
+                self.atlas.paint(c, cell, false, |c| {
+                c.scissor(0.0, 0.0, cell.w, cell.h);
+                c.translate(-x0, -y0);
+                let mut r = Rng::new(31 + i as u32);
                 let mut p = Path::new();
                 p.move_to(0.0, low);
                 for q in &pts {
@@ -241,7 +312,7 @@ impl Land {
                 c.global_composite_operation(CompositeOperation::Atop);
                 brushwork(c, w, i, |x| ridge(i, x / w, wide, k) * h - top, low, s);
                 c.global_composite_operation(CompositeOperation::SourceOver);
-                if i == 2 {
+                if i == 2 && x0 == 0.0 {
                     old_pine(c, KNOLL_X * w, ridge(2, KNOLL_X, wide, k) * h - top + 0.006 * h, tree_height(w, h), &fill);
                 }
                 // woods in clumps; the knoll and the view of the sun stay open
@@ -261,16 +332,22 @@ impl Land {
                         if i == 1 && base > HEAD - 0.008 {
                             continue; // open water
                         }
-                        pine(c, x * w, base * h - top + ph * 0.06, ph, &mut r, &fill);
+                        let seen = x * w + ph > x0 && x * w - ph < x0 + cell.w;
+                        pine(c, x * w, base * h - top + ph * 0.06, ph, &mut r, &fill, seen);
                     }
                 }
                 if i < 2 {
                     shore(c, w, h * [SHORE, HEAD][i] - top, low, i, s);
                 }
-            });
+                });
+            }
             let rtop = RIM[i].0 * h;
-            self.atlas.paint(c, self.rims[i], false, |c| {
-                c.scissor(0.0, 1.0, w, self.rims[i].h - 2.0);
+            let rows = (h * (RIM[i].1 - RIM[i].0)).ceil();
+            for &(_, _, cell, x0, y0) in todo.iter().filter(|p| p.0 == i && p.1) {
+                self.atlas.paint(c, cell, false, |c| {
+                c.scissor(0.0, 0.0, cell.w, cell.h);
+                c.translate(-x0, -y0);
+                c.intersect_scissor(0.0, 1.0, w, rows - 2.0);
                 // brightest under the sun, broken like dry paint
                 let mut r = Rng::new(53 + i as u32);
                 for (wd, a) in [(9.0, 0.13), (3.5, 0.36), (1.6, 1.0)] {
@@ -291,7 +368,8 @@ impl Land {
                         c.stroke_path(&p, &pt);
                     }
                 }
-            });
+                });
+            }
         }
         self.ready = true;
     }
@@ -310,11 +388,10 @@ impl Part for Land {
         let (w, h) = (env.w, env.h);
         let tau = std::f32::consts::TAU;
         for i in 0..COUNT {
-            let hill = self.atlas.at(self.hills[i], 0.0, (HILL[i].0 * h).floor());
-            self.atlas.draw(c, vec![hill], true, hexa("#ffffff", 1.0));
-            let rim = self.atlas.at(self.rims[i], 0.0, (RIM[i].0 * h).floor());
+            let quads = |p: &[Piece]| p.iter().map(|&(cell, x, y)| self.atlas.at(cell, x, y)).collect();
+            self.atlas.draw(c, quads(&self.hills[i]), true, hexa("#ffffff", 1.0));
             let a = 0.78 + 0.22 * (env.t * tau / 12.0 - i as f32 * 0.7).sin();
-            self.atlas.draw(c, vec![rim], true, hexa("#ffffff", a));
+            self.atlas.draw(c, quads(&self.rims[i]), true, hexa("#ffffff", a));
             if i == 2 {
                 break;
             }

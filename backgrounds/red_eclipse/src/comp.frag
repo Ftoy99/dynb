@@ -1,20 +1,20 @@
 // The painting, the setting eclipse, and the lake that mirrors both, crisp at full size.
-uniform sampler2D sky, brush;
+uniform sampler2D sky, brush, lattice;
 uniform vec2 size;
 uniform vec3 sun;
 uniform float t, k; // k: this monitor's hills, same as `ridge` in land.rs
 out vec4 o;
+const float KNOLL_X = 0.17; // as in mod.rs
 float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
     q += dot(q, q.yzx + 33.33);
     return fract((q.x + q.y) * q.z);
 }
-// lattice noise that repeats every 64 cells, so that scrolling it survives the 4 h wrap
+// lattice noise that repeats every 64 cells, so that scrolling it survives the 4 h wrap;
+// the lattice is a texture, the filter does the blending
 float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    vec2 a = mod(i, 64.0), b = mod(i + 1.0, 64.0);
-    return mix(mix(hash(a), hash(vec2(b.x, a.y)), f.x), mix(hash(vec2(a.x, b.y)), hash(b), f.x), f.y);
+    vec2 f = fract(p);
+    return textureLod(lattice, (floor(p) + f * f * (3.0 - 2.0 * f) + 0.5) / 64.0, 0.0).r;
 }
 const float TAU = 6.2831853;
 // 0..1 and back: stays inside one brush row without a jump
@@ -30,6 +30,10 @@ float ridge1(float u) {
     float x = u / wide;
     float y = 0.80 - 0.135 * bump(x, 0.0, 0.17) - 0.115 * bump(x, 1.0, 0.14) + 0.014 * sin(u * 7.1 + 3.1 + k) + 0.006 * sin(u * 19.0 + 0.6 + k);
     return y;
+}
+float ridge2(float u) {
+    float x = u / wide;
+    return 0.962 - 0.085 * bump(u, KNOLL_X * wide, 0.24) - 0.022 * bump(x, 0.95, 0.2) + 0.008 * sin(u * 9.0 + 5.0 + k) + 0.004 * sin(u * 27.0 + 2.2 + k);
 }
 // sky and sun at p (screen heights, y down)
 vec3 scene(vec2 p) {
@@ -48,6 +52,8 @@ vec3 scene(vec2 p) {
     float halo = exp(-out_ / (0.035 + 0.075 * lit * lit * ray));
     col += vec3(1.0, 0.18, 0.11) * halo * (0.18 + 0.75 * lit * lit) * breathe;
     col += vec3(1.0, 0.55, 0.40) * exp(-out_ / (0.006 + 0.022 * pow(lit, 4.0))) * lit * lit * breathe;
+    // further out the disc, the rim and the bead add less than one step of colour
+    if (out_ > 0.15) return col;
     // disc: dark wine, a painted texture, warmer toward the lit edge
     float tex = texture(brush, vec2(d.x * 1.7 + d.y * 0.9 + 0.5, mirror(d.y * 3.0 - d.x * 1.2) * 0.25 + 0.25)).r;
     float tex2 = texture(brush, vec2(d.y * 2.3 - d.x + 0.5, mirror(d.x * 2.2 + d.y) * 0.25 + 0.5)).r;
@@ -71,6 +77,13 @@ void main() {
     vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size.y;
     vec3 col;
     const float SHORE = 0.70, HEAD = 0.775;
+    // the hills are opaque below their ridges, except near the water line
+    float u = p.x;
+    if ((p.y < SHORE - 0.003 && p.y > ridge0(u) + 0.004) || (p.y < HEAD - 0.003 && p.y > ridge1(u) + 0.004)
+        || (p.y > ridge2(u) + 0.004 && p.y < 1.0 - 1.5 / size.y)) { // the last row is soft
+        o = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
     if (p.y < SHORE) {
         col = scene(p);
     } else {
@@ -78,13 +91,14 @@ void main() {
         // the water is painted in flat dabs: rows that grow toward the viewer
         float ry = sqrt(deep + 0.004) * 150.0;
         float row = floor(ry);
-        float a = noise(vec2(p.x * (26.0 - 16.0 * min(deep * 3.0, 1.0)) + row * 7.3 + t * 0.4 * (mod(row, 2.0) * 2.0 - 1.0), row));
+        float wide_a = p.x * (26.0 - 16.0 * min(deep * 3.0, 1.0)), way = t * 0.4 * (mod(row, 2.0) * 2.0 - 1.0);
+        float a = noise(vec2(wide_a + row * 7.3 + way, row));
         float b = noise(vec2(p.x * 70.0 + row * 3.1 - t * 0.8, row + 11.0));
-        float a2 = noise(vec2(p.x * (26.0 - 16.0 * min(deep * 3.0, 1.0)) + (row + 1.0) * 7.3 + t * 0.4 * (mod(row + 1.0, 2.0) * 2.0 - 1.0), row + 1.0));
-        float b3 = noise(vec2(p.x * 70.0 + (row + 1.0) * 3.1 - t * 0.8, row + 12.0));
         float melt = smoothstep(0.55, 1.0, fract(ry)); // rows melt into each other
-        a = mix(a, a2, melt);
-        b = mix(b, b3, melt);
+        if (melt > 0.0) { // the next row is only needed there
+            a = mix(a, noise(vec2(wide_a + (row + 1.0) * 7.3 - way, row + 1.0)), melt);
+            b = mix(b, noise(vec2(p.x * 70.0 + (row + 1.0) * 3.1 - t * 0.8, row + 12.0)), melt);
+        }
         float c = noise(vec2(p.x * 11.0 - t * 0.2, deep * 55.0));
         float off = (a - 0.5) * (0.006 + deep * 0.22) + (b - 0.5) * (0.002 + deep * 0.07) + (c - 0.5) * deep * 0.20;
         vec2 q = vec2(p.x + off, SHORE - deep * 2.2 + (b - 0.5) * deep * 0.30 + (c - 0.5) * deep * 0.35);

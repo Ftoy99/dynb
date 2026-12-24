@@ -1,6 +1,6 @@
 //! The painting: over a thousand brush strokes (ribbons with a bristle texture) that drift
-//! along a flow field, painted into a texture 30 times a second; the eclipse, the cloud
-//! streaks and the embers go straight to the screen.
+//! along a flow field, painted into a texture over two steps of 1/30 s and then shown; the
+//! eclipse, the cloud streaks and the embers go straight to the screen.
 
 use super::SUN;
 use super::land::lie;
@@ -18,9 +18,12 @@ const EMBERS: i32 = 200;
 #[derive(Default)]
 pub struct Sky {
     gpu: Option<Gpu>,
-    target: Option<(Target, i32, i32)>,
-    /// painting step shown, in 1/30 s
+    targets: Option<([Target; 2], i32, i32)>,
+    /// last painting step, in 1/30 s (-1: nothing painted yet)
     held: i64,
+    /// which target is on screen, and whether the other one is half painted
+    shown: usize,
+    half: bool,
 }
 
 struct Gpu {
@@ -30,9 +33,11 @@ struct Gpu {
     ember: glow::Program,
     empty: glow::VertexArray,
     brush: glow::Texture,
+    lattice: glow::Texture,
     vao: glow::VertexArray,
     buf: glow::Buffer,
-    /// vertices: painting strokes, then clouds, then the whale
+    /// vertices: painting strokes (the big ones first), then clouds, then the whale
+    big: i32,
     strokes: i32,
     clouds: i32,
     whale: i32,
@@ -89,6 +94,19 @@ fn brush_texture() -> Vec<u8> {
     out
 }
 
+/// the lake's noise values, 64 x 64 (`hash` of `comp.frag`; a GPU may round a few cells differently)
+fn lattice() -> Vec<u8> {
+    let fract = |x: f32| x - x.floor();
+    let cell = |i: u32| {
+        let (x, y) = ((i % 64) as f32, (i / 64) as f32);
+        let mut q = [x, y, x].map(|v| fract(v * 0.1031));
+        let d = q[2].mul_add(q[0] + 33.33, q[1].mul_add(q[2] + 33.33, q[0] * (q[1] + 33.33)));
+        q = q.map(|v| v + d);
+        fract((q[0] + q[1]) * q[2])
+    };
+    (0..64 * 64).flat_map(|i| cell(i).to_ne_bytes()).collect()
+}
+
 /// direction of the painter's hand at p: long wind arcs round the sun, gently disturbed
 fn flow(p: (f32, f32), sun: (f32, f32)) -> f32 {
     let (dx, dy) = (p.0 - sun.0, p.1 - sun.1);
@@ -134,7 +152,7 @@ fn ribbon(v: &mut Vec<f32>, m: &Mark, dir: impl Fn((f32, f32)) -> f32) {
         let a = dir(p) + m.bend * k;
         p = (p.0 - a.cos() * ds, p.1 - a.sin() * ds);
     }
-    let mut prev: Option<[[f32; 4]; 2]> = None;
+    // one long strip: the first and last corner are doubled to jump to the next stroke
     for i in 0..=SEGS {
         let u = i as f32 / SEGS as f32;
         let a = dir(p) + m.bend * (u - 0.5);
@@ -143,20 +161,20 @@ fn ribbon(v: &mut Vec<f32>, m: &Mark, dir: impl Fn((f32, f32)) -> f32) {
         let (nx, ny) = (-a.sin() * m.width * 0.5 * fat, a.cos() * m.width * 0.5 * fat);
         let v0 = m.row * 0.25 + 0.002;
         let now = [[p.0 + nx, p.1 + ny, u, v0], [p.0 - nx, p.1 - ny, u, v0 + 0.246]];
-        if let Some(was) = prev {
-            for c in [was[0], was[1], now[0], now[0], was[1], now[1]] {
-                v.extend(c);
+        for (j, corner) in now.iter().enumerate() {
+            let twice = (i == 0 && j == 0) || (i == SEGS && j == 1);
+            for _ in 0..=twice as u8 {
+                v.extend(corner);
                 v.extend(m.col);
                 v.extend(m.mv);
             }
         }
-        prev = Some(now);
         p = (p.0 + a.cos() * ds, p.1 + a.sin() * ds);
     }
 }
 
 /// all strokes and cloud streaks for a screen `wide` screen-heights across
-fn paint(wide: f32) -> (Vec<f32>, i32, i32, i32) {
+fn paint(wide: f32) -> (Vec<f32>, i32, i32, i32, i32) {
     let mut r = Rng::new(4111);
     let sun = (SUN.0 * wide, SUN.1);
     let shift = (r.next() * 40.0, r.next() * 40.0);
@@ -168,6 +186,7 @@ fn paint(wide: f32) -> (Vec<f32>, i32, i32, i32) {
         (520, 0.14, 0.023, 0.24, 0.0056),
         (240, 0.055, 0.008, 0.30, 0.0068),
     ];
+    let mut big = 0;
     for (layer, &(n, len, width, spread, speed)) in layers.iter().enumerate() {
         let n = (n as f32 * wide / 1.78) as usize;
         let (x0, x1, y0, y1) = (-0.1, wide + 0.1, -0.06, 0.73);
@@ -226,6 +245,10 @@ fn paint(wide: f32) -> (Vec<f32>, i32, i32, i32) {
             };
             ribbon(&mut v, &m, |p| flow(p, sun) + turn + back);
         }
+        // the first layer alone covers about as much as all the others
+        if layer == 0 {
+            big = (v.len() / F) as i32;
+        }
     }
     let strokes = (v.len() / F) as i32;
 
@@ -257,7 +280,7 @@ fn paint(wide: f32) -> (Vec<f32>, i32, i32, i32) {
     let clouds = (v.len() / F) as i32 - strokes;
     whale(&mut v, &mut r);
     let all = (v.len() / F) as i32;
-    (v, strokes, clouds, all - strokes - clouds)
+    (v, big, strokes, clouds, all - strokes - clouds)
 }
 
 /// The sky whale in its own space: length 1, head toward +x, y down. Each stroke also gets
@@ -369,6 +392,10 @@ impl Gpu {
             g.generate_mipmap(glow::TEXTURE_2D);
             g.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR as i32);
             g.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+            let noise = g.create_texture().expect("gl texture");
+            g.bind_texture(glow::TEXTURE_2D, Some(noise));
+            g.tex_image_2d(glow::TEXTURE_2D, 0, glow::R16F as i32, 64, 64, 0, glow::RED, glow::FLOAT, glow::PixelUnpackData::Slice(Some(&lattice())));
+            g.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
             let vao = g.create_vertex_array().expect("vao");
             let buf = g.create_buffer().expect("vbo");
             g.bind_vertex_array(Some(vao));
@@ -382,6 +409,7 @@ impl Gpu {
             g.use_program(Some(comp));
             g.uniform_1_i32(g.get_uniform_location(comp, "sky").as_ref(), 0);
             g.uniform_1_i32(g.get_uniform_location(comp, "brush").as_ref(), 1);
+            g.uniform_1_i32(g.get_uniform_location(comp, "lattice").as_ref(), 2);
             Gpu {
                 base: program(g, full, include_str!("base.frag")),
                 stroke: program(g, include_str!("stroke.vert"), include_str!("stroke.frag")),
@@ -389,8 +417,10 @@ impl Gpu {
                 ember: program(g, include_str!("ember.vert"), include_str!("ember.frag")),
                 empty: g.create_vertex_array().expect("vao"),
                 brush,
+                lattice: noise,
                 vao,
                 buf,
+                big: 0,
                 strokes: 0,
                 clouds: 0,
                 whale: 0,
@@ -408,27 +438,29 @@ impl Part for Sky {
         let wide = env.w / env.h;
         let size = ((env.w * RES) as i32, (env.h * RES) as i32);
         if gpu.wide != wide {
-            let (v, strokes, clouds, whales) = paint(wide);
+            let (v, big, strokes, clouds, whales) = paint(wide);
             let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_ne_bytes()).collect();
             unsafe {
                 g.bind_buffer(glow::ARRAY_BUFFER, Some(gpu.buf));
                 g.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STATIC_DRAW);
             }
-            (gpu.strokes, gpu.clouds, gpu.whale, gpu.wide) = (strokes, clouds, whales, wide);
+            (gpu.big, gpu.strokes, gpu.clouds, gpu.whale, gpu.wide) = (big, strokes, clouds, whales, wide);
             self.held = -1;
         }
-        if self.target.is_none_or(|(_, w, h)| (w, h) != size) {
-            if let Some((t, ..)) = self.target.take() {
-                t.delete(g);
+        if self.targets.is_none_or(|(_, w, h)| (w, h) != size) {
+            if let Some((t, ..)) = self.targets.take() {
+                t.into_iter().for_each(|t| t.delete(g));
             }
-            self.target = Some((Target::new(g, size.0, size.1), size.0, size.1));
+            self.targets = Some((std::array::from_fn(|_| Target::new(g, size.0, size.1)), size.0, size.1));
             self.held = -1;
         }
-        let Some((target, tw, th)) = self.target else { return false };
+        let Some((targets, tw, th)) = self.targets else { return false };
         let sun = (SUN.0 * wide, SUN.1, SUN.2);
         let at = |p, name| unsafe { g.get_uniform_location(p, name) };
         unsafe {
             g.disable(glow::CULL_FACE);
+            g.active_texture(glow::TEXTURE2);
+            g.bind_texture(glow::TEXTURE_2D, Some(gpu.lattice));
             g.active_texture(glow::TEXTURE1);
             g.bind_texture(glow::TEXTURE_2D, Some(gpu.brush));
             g.active_texture(glow::TEXTURE0);
@@ -442,29 +474,41 @@ impl Part for Sky {
                 g.uniform_1_f32(at(gpu.stroke, "span").as_ref(), span);
                 g.uniform_1_f32(at(gpu.stroke, "soft").as_ref(), soft);
                 g.bind_vertex_array(Some(gpu.vao));
-                g.draw_arrays(glow::TRIANGLES, from, n);
+                g.draw_arrays(glow::TRIANGLE_STRIP, from, n);
             };
             let now = (env.t as f64 * 30.0) as i64;
             if now != self.held {
+                // the paint only creeps, so half of it per step is enough; all of it at once
+                // for the first picture and while the whale's strokes are flying
+                let whale = pass(env.t, wide);
+                let all = self.held < 0 || whale.is_some_and(|w| w.3 < 0.9);
+                let (first, last) = (all || !self.half, all || self.half);
                 self.held = now;
-                g.bind_framebuffer(glow::FRAMEBUFFER, Some(target.fbo));
+                self.half = !last;
+                g.bind_framebuffer(glow::FRAMEBUFFER, Some(targets[1 - self.shown].fbo));
                 g.viewport(0, 0, tw, th);
-                g.use_program(Some(gpu.base));
-                g.uniform_2_f32(at(gpu.base, "size").as_ref(), tw as f32, th as f32);
-                g.uniform_3_f32(at(gpu.base, "sun").as_ref(), sun.0, sun.1, sun.2);
-                g.bind_vertex_array(Some(gpu.empty));
-                g.draw_arrays(glow::TRIANGLES, 0, 3);
-                strokes(0, gpu.strokes, 0.0, 0.0);
-                if let Some(w) = pass(env.t, wide) {
-                    g.uniform_4_f32(at(gpu.stroke, "whale").as_ref(), w.0, w.1, w.2, w.3);
-                    g.uniform_1_f32(at(gpu.stroke, "span").as_ref(), -1.0);
-                    g.draw_arrays(glow::TRIANGLES, gpu.strokes + gpu.clouds, gpu.whale);
+                if first {
+                    g.use_program(Some(gpu.base));
+                    g.uniform_2_f32(at(gpu.base, "size").as_ref(), tw as f32, th as f32);
+                    g.uniform_3_f32(at(gpu.base, "sun").as_ref(), sun.0, sun.1, sun.2);
+                    g.bind_vertex_array(Some(gpu.empty));
+                    g.draw_arrays(glow::TRIANGLES, 0, 3);
+                    strokes(0, gpu.big, 0.0, 0.0);
+                }
+                if last {
+                    strokes(gpu.big, gpu.strokes - gpu.big, 0.0, 0.0);
+                    if let Some(w) = whale {
+                        g.uniform_4_f32(at(gpu.stroke, "whale").as_ref(), w.0, w.1, w.2, w.3);
+                        g.uniform_1_f32(at(gpu.stroke, "span").as_ref(), -1.0);
+                        g.draw_arrays(glow::TRIANGLE_STRIP, gpu.strokes + gpu.clouds, gpu.whale);
+                    }
+                    self.shown = 1 - self.shown;
                 }
                 g.disable(glow::BLEND);
                 g.bind_framebuffer(glow::FRAMEBUFFER, None);
             }
             g.viewport(0, 0, env.w as i32, env.h as i32);
-            g.bind_texture(glow::TEXTURE_2D, Some(target.tex));
+            g.bind_texture(glow::TEXTURE_2D, Some(targets[self.shown].tex));
             g.use_program(Some(gpu.comp));
             g.uniform_2_f32(at(gpu.comp, "size").as_ref(), env.w, env.h);
             g.uniform_3_f32(at(gpu.comp, "sun").as_ref(), sun.0, sun.1, sun.2);

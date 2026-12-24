@@ -8,6 +8,8 @@ use femtovg::{Paint, Path};
 
 const KINDS: usize = 4;
 const LEANS: usize = 21;
+/// the wind (0.16..0.45) and the sway only ever lean the grass this far down the list
+const BAKED: usize = 12;
 const FLAPS: usize = 8;
 const BANKS: usize = 3;
 
@@ -32,14 +34,14 @@ impl Grass {
         let s = env.s;
         let (bw, ch) = ((130.0 * s).ceil(), (120.0 * s).ceil());
         let cw = (bw * 1.4).ceil(); // room for the leaning tips
-        self.atlas.begin(2048);
-        self.poses = (0..KINDS * LEANS).map(|_| self.atlas.alloc(cw, ch)).collect();
+        self.atlas.begin((cw as u32 + 2) * BAKED as u32); // one kind per row
+        self.poses = (0..KINDS * BAKED).map(|_| self.atlas.alloc(cw, ch)).collect();
         self.atlas.create(c);
         for kind in 0..KINDS {
-            for l in 0..LEANS {
+            for l in 0..BAKED {
                 let lean = (l as f32 / (LEANS - 1) as f32 - 0.5) * 2.0;
                 let mut r = Rng::new(61 + kind as u32);
-                self.atlas.paint(c, self.poses[kind * LEANS + l], false, |c| {
+                self.atlas.paint(c, self.poses[kind * BAKED + l], false, |c| {
                     for i in 0..13 {
                         let base = cw * 0.5 + r.range(-0.22, 0.22) * bw;
                         let tall = ch * r.range(0.35, 0.92);
@@ -103,8 +105,8 @@ impl Part for Grass {
         let mut dark = Vec::with_capacity(self.tufts.len());
         for (i, t) in self.tufts.iter().enumerate() {
             let sway = -env.wind * 1.3 + 0.28 * (env.t * std::f32::consts::TAU / 3.2 + t.phase + t.x * 9.0).sin();
-            let l = (((sway * 0.5 + 0.5) * (LEANS - 1) as f32).round().max(0.0) as usize).min(LEANS - 1);
-            let cell = self.poses[t.kind * LEANS + l];
+            let l = (((sway * 0.5 + 0.5) * (LEANS - 1) as f32).round().max(0.0) as usize).min(BAKED - 1);
+            let cell = self.poses[t.kind * BAKED + l];
             let (tw, th) = (cell.w * t.size, cell.h * t.size);
             let (x, y) = (t.x * w - tw / 2.0, t.y * h - th);
             // the ones on the crest catch the light
