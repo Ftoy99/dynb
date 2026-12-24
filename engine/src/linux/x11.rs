@@ -119,6 +119,12 @@ impl X {
         }
     }
 
+    /// Is `w` one of DynB's own windows? Nothing else is ever changed: other programs'
+    /// windows are only listened to (an event selection is private to this connection).
+    fn ours(app: &App, w: xlib::Window) -> bool {
+        app.screens.iter().any(|s| matches!(&s.layer, Surf::X11(win) if win.id == w))
+    }
+
     /// Never take input: with an empty input shape clicks reach what is underneath.
     fn click_through(&self, w: xlib::Window) {
         let Ok(fx) = xfixes::Xlib::open() else { return };
@@ -224,7 +230,10 @@ impl X {
         let [hidden, full, max_v, max_h] = ["HIDDEN", "FULLSCREEN", "MAXIMIZED_VERT", "MAXIMIZED_HORZ"].map(|n| self.atom(&format!("_NET_WM_STATE_{n}")));
         let mut covering = vec![];
         for w in self.property(self.root, "_NET_CLIENT_LIST") {
-                        // told when it is maximized, moved or changes workspace
+            if Self::ours(app, w) {
+                continue; // keeps the events chosen when it was made
+            }
+            // told when it is maximized, moved or changes workspace
             unsafe { (self.xl.XSelectInput)(self.dpy, w, xlib::PropertyChangeMask | xlib::StructureNotifyMask) };
             let state = self.property(w, "_NET_WM_STATE");
             let big = state.contains(&full) || (state.contains(&max_v) && state.contains(&max_h));
@@ -273,7 +282,9 @@ impl X {
                         windows |= ["_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_WM_STATE", "_NET_WM_DESKTOP"].iter().any(|n| self.atom(n) == a);
                     }
                     // xfwm4 puts a frame around even desktop windows: it must not catch clicks either
-                    xlib::ReparentNotify if !app.cfg.window && e.reparent.parent != self.root => self.click_through(e.reparent.parent),
+                    xlib::ReparentNotify if !app.cfg.window && e.reparent.parent != self.root && Self::ours(app, e.reparent.window) => {
+                        self.click_through(e.reparent.parent)
+                    }
                     xlib::ConfigureNotify if app.cfg.window => {
                         let c = e.configure;
                         if let Some(s) = app.screens.first_mut() {
