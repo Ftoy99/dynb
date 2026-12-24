@@ -6,7 +6,7 @@
 //! hole, and now and then one meteor line.
 
 use crate::api::kit::{level, Atlas, Spr};
-use crate::api::util::{bake_radial, blit_baked, fill_circle, hexa, line, Cache, Cv, Rng};
+use crate::api::util::{bake_image, bake_radial, blit_baked, fill_circle, hexa, line, Cache, Cv, Rng};
 
 /// Star field turns once per this many seconds around the pole (Polaris).
 /// Black hole, galaxies and constellations stay fixed (turning them all was dizzying).
@@ -36,7 +36,7 @@ fn in_sky(c: &mut Cv, env: &Env) {
     c.translate(-px, -py);
 }
 use crate::api::{Config, Env, Part, Parts, World};
-use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, Quad, RenderTarget};
+use femtovg::{Color, ImageId, Paint, Path, Quad};
 
 /// A radial glow baked at `LV` alpha levels into an atlas: every glow of a frame in one draw.
 #[derive(Default)]
@@ -277,14 +277,10 @@ impl Part for Sky {
             if let Some(id) = self.img.take() {
                 c.delete_image(id);
             }
-            let id = c
-                .create_image_empty(d as usize, d as usize, PixelFormat::Rgba8, ImageFlags::FLIP_Y | ImageFlags::PREMULTIPLIED)
-                .expect("sky image");
-            c.set_render_target(RenderTarget::Image(id));
-            c.clear_rect(0, 0, d, d, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-            c.save();
-            c.translate(rad_sky - px, rad_sky - py);
-            let nfield = (7000.0 * 4.0 * rad_sky * rad_sky / (w * h)) as usize;
+            let id = bake_image(c, d, d, |c| {
+                c.save();
+                c.translate(rad_sky - px, rad_sky - py);
+                let nfield = (7000.0 * 4.0 * rad_sky * rad_sky / (w * h)) as usize;
                 let mut r = Rng::new(1977);
                 // Milky Way as resolved stars only: a denser band of tiny points
                 for _ in 0..17000 {
@@ -305,11 +301,11 @@ impl Part for Sky {
                     }
                     fill_circle(c, x, y, rad_s, col);
                 }
-            // Polaris: the one star that never moves
-            soft(c, px, py, 14.0 * s, hexa("#dfe6ff", 0.25));
-            fill_circle(c, px, py, 2.4 * s, hexa("#ffffff", 1.0));
-            c.restore();
-            c.set_render_target(RenderTarget::Screen);
+                // Polaris: the one star that never moves
+                soft(c, px, py, 14.0 * s, hexa("#dfe6ff", 0.25));
+                fill_circle(c, px, py, 2.4 * s, hexa("#ffffff", 1.0));
+                c.restore();
+            });
             self.img = Some(id);
             self.key = (c.width(), c.height());
         }

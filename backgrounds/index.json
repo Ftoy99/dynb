@@ -6,7 +6,7 @@
       "name": "Koi Pond",
       "description": "A koi pond at night from above: a koi school, lily pads, frogs and a reef under a starry sky mirrored in the water, with paper lanterns. Winter freezes it over.",
       "author": "Ftoy99",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "min_dynb": "1.1.0",
       "default": true
     },
@@ -15,7 +15,7 @@
       "name": "Morning City",
       "description": "Sunrise over a waterfront city: commuters, a train, a plane with a contrail, satellites, bird flocks, steam, flickering lamps and cherry petals.",
       "author": "Ftoy99",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "min_dynb": "1.1.1",
       "default": false
     },
@@ -33,7 +33,7 @@
       "name": "Sky Isles",
       "description": "Floating islands under a sky you look down on: waterfalls, a village with a waterwheel, a steampunk mountain, a windmill and sparkling blue trees, with koi, balloons, biplanes and a whale passing by, held up by a small galaxy far below. Day and night.",
       "author": "Ftoy99",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "min_dynb": "1.1.0",
       "default": false
     },
@@ -42,8 +42,8 @@
       "name": "Space",
       "description": "Night sky over mountains and a lake: slowly turning stars, zodiac constellations, galaxies, a black hole, a Starlink mesh, a space station, planes, meteor showers, aurora and an observatory with a laser guide star.",
       "author": "Ftoy99",
-      "version": "1.0.0",
-      "min_dynb": "1.1.0",
+      "version": "1.0.2",
+      "min_dynb": "1.1.1",
       "default": false
     }
   ]

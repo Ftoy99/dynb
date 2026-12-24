@@ -4,6 +4,12 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Changed
+- Space: 28% less video memory once running (2560x1440: 187 to 136 MB), with the same look.
+
+### Fixed
+- The store catalogue listed old versions of Koi Pond, Morning City, Sky Isles and Space.
+
 ## [1.2.1] - 2026-12-21
 
 ### Fixed
