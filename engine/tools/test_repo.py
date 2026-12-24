@@ -48,7 +48,7 @@ def image_metadata(data):
 
 class Repo(unittest.TestCase):
     def setUp(self):
-        out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        out = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
         self.files = [f for f in out.split("\0") if f and (ROOT / f).is_file()]
 
     def test_only_expected_files(self):
@@ -76,10 +76,10 @@ class Repo(unittest.TestCase):
         self.assertEqual(bad, [], "private data: remove it (images: re-save without metadata)")
 
     def test_index_lists_every_background(self):
-        dirs = {f.split("/")[1] for f in self.files if re.fullmatch(r"backgrounds/\w+/manifest\.json", f)}
+        manifests = [json.loads((ROOT / f).read_text()) for f in self.files if re.fullmatch(r"backgrounds/\w+/manifest\.json", f)]
         data = json.loads((ROOT / "backgrounds/index.json").read_text())
         items = data if isinstance(data, list) else data["backgrounds"]
-        self.assertEqual(dirs - {b["id"] for b in items}, set(), "run ctl.sh index")
+        self.assertEqual({b["id"]: b["version"] for b in items}, {m["id"]: m["version"] for m in manifests}, "run ctl.sh index")
 
     def test_windows_zip_has_every_background(self):
         spec = importlib.util.spec_from_file_location("pack", ROOT / "packaging/windows/pack.py")
