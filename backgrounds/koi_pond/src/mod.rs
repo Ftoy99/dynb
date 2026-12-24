@@ -119,10 +119,14 @@ struct Sized {
     iced: (f32, f32),
 }
 
+type Textures = std::thread::JoinHandle<(Vec<u8>, Vec<u8>)>;
+
 struct Koi {
     pond: Pond,
     reef: reef::Reef,
     stars: sky::Sky,
+    /// noise and water textures, being made on another thread until the first frame
+    textures: Option<Textures>,
     gpu: Option<Gpu>,
     sized: Option<Sized>,
 }
@@ -162,7 +166,8 @@ fn slopes(g: &Context, w: i32, h: i32) -> Target {
     }
 }
 
-fn init(g: &Context) -> Gpu {
+fn init(g: &Context, textures: Textures) -> Gpu {
+    let (noise, water) = textures.join().expect("textures");
     // alpha: what still shows at night, here the corals' faint glow
     const BED: &str = "uniform vec4 life; in vec2 uv, p; out vec4 o; void main() {
         vec3 c = reef(uv, p) * 0.88, n = reef_glow(c, life.x) * 0.45;
@@ -181,8 +186,8 @@ fn init(g: &Context) -> Gpu {
         blob: Prog::new(g, quad, include_str!("glsl/blob.frag")),
         pad: Prog::new(g, quad, include_str!("glsl/pad.frag")),
         flower: Prog::new(g, quad, include_str!("glsl/flower.frag")),
-        noise: tiled(g, tex::NOISE, &tex::noise()),
-        water: tiled(g, tex::WATER, &tex::water()),
+        noise: tiled(g, tex::NOISE, &noise),
+        water: tiled(g, tex::WATER, &water),
         empty: unsafe { g.create_vertex_array().expect("vao") },
         rings: Stream::new(g, &[4], true),
         wakes: Stream::new(g, &[4, 4], true),
@@ -375,7 +380,7 @@ impl Part for Koi {
 
     fn backdrop(&mut self, g: &Context, env: &Env) -> bool {
         let size = (env.w as i32, env.h as i32);
-        let gpu = self.gpu.get_or_insert_with(|| init(g));
+        let gpu = self.gpu.get_or_insert_with(|| init(g, self.textures.take().expect("textures")));
         self.stars.paint(g, size, self.pond.sky.gold);
         if self.sized.as_ref().is_none_or(|s| s.size != size) {
             if let Some(s) = self.sized.take() {
@@ -553,7 +558,11 @@ impl Part for Koi {
 const HOUR: f32 = 23.0;
 
 pub fn world(cfg: &Config, w: f32, h: f32) -> World {
-    let koi = Koi { pond: Pond::new(w * H / h), reef: reef::Reef::new(w * H / h), stars: sky::Sky::new(), gpu: None, sized: None };
+    // made while the pond warms up, which takes longer. The random numbers are picked here:
+    // which monitor they are for is known on this thread only.
+    let (noise, water) = (Rng::new(4021), Rng::new(77));
+    let textures = Some(std::thread::spawn(move || (tex::noise(noise), tex::water(water))));
+    let koi = Koi { pond: Pond::new(w * H / h), reef: reef::Reef::new(w * H / h), stars: sky::Sky::new(), textures, gpu: None, sized: None };
     let parts: Parts = vec![("pond", Box::new(koi))];
     World::new(cfg, w, h, parts)
 }

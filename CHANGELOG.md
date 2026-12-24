@@ -9,6 +9,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ### Changed
 - A source install at a release now downloads the release's signed programs instead of compiling them, so updates take seconds, and adding or removing a background needs no build. It still compiles for your own changes, on `main`, and where the download does not run; compiling is now several times faster, for a slightly bigger program.
+- Koi Pond, the default background, starts about a quarter sooner (0.4 to 0.3 s on a busy test PC): its textures are now made while the pond fills with lilies. Same picture.
 
 ### Fixed
 - The ready-made Linux build did not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. It now needs 2.39. Building from source was not affected.

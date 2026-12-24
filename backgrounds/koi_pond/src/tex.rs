@@ -46,16 +46,14 @@ fn equalize(v: &[f32]) -> Vec<u8> {
 }
 
 /// RGBA: two broad noises, a medium and a fine one
-pub fn noise() -> Vec<u8> {
-    let mut r = Rng::new(4021);
+pub fn noise(mut r: Rng) -> Vec<u8> {
     let ch: Vec<Vec<u8>> = [(4, 5), (4, 5), (12, 4), (48, 2)].iter().map(|&(b, o)| equalize(&fbm(&mut r, b, o))).collect();
     (0..NOISE * NOISE).flat_map(|i| [ch[0][i], ch[1][i], ch[2][i], ch[3][i]]).collect()
 }
 
 /// RGBA: caustics in focus, caustics out of focus, surface slope x, slope y (0.5 = flat)
-pub fn water() -> Vec<u8> {
+pub fn water(mut r: Rng) -> Vec<u8> {
     const G: usize = 128;
-    let mut r = Rng::new(77);
     let mut slope = vec![(0.0f32, 0.0f32); G * G];
     for _ in 0..30 {
         let (a, k) = (r.range(0.0, std::f32::consts::TAU), r.range(3.0, 11.0));
