@@ -71,7 +71,7 @@ fn ends(rest: &str) -> bool {
     match c.next() {
         None => true,
         Some('.') => c.next().is_none_or(char::is_whitespace),
-        Some(c) => c.is_whitespace() || "/\\\"':),;!]".contains(c),
+        Some(c) => c.is_whitespace() || "/\\\"'`:),;!]".contains(c),
     }
 }
 
@@ -418,6 +418,7 @@ mod tests {
         assert_eq!(c("x /h/test/a /data/people/test/b"), "x ~/a ~/b");
         assert_eq!(c("cannot read /run/media/test/disk/dynb"), "cannot read /run/media/user/disk/dynb");
         assert_eq!(c("'/srv/test' and /mnt/x/test: gone"), "'/srv/user' and /mnt/x/user: gone");
+        assert_eq!(c("(`/mnt/test`)"), "(`/mnt/user`)"); // as cargo quotes
         // a common word as a name: only a whole folder in a path, never in the text or at the top
         assert_eq!(c("the test failed in /test/testing/a.test/test.log"), "the test failed in /test/testing/a.test/test.log");
         let w = |t: &str| clean(t, &[r"C:\Users\John Smith"], &["John Smith"], true);

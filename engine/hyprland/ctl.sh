@@ -43,7 +43,7 @@ logfile="${DYNB_SANDBOX:-${XDG_STATE_HOME:-$HOME/.local/state}/dynb}/dynb.log"
 ere() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 # a line in the log the wallpaper and the store write too (engine/src/log.rs); never fails
 log() {
-  local m v d=$'\001' end="(/|\\.?\$|\\.[[:space:]]|[][:space:]\"':),;!])" sed=()
+  local m v d=$'\001' end="(/|\\.?\$|\\.[[:space:]]|[][:space:]\"'\`:),;!])" sed=()
   # as log.rs: the home folder (also with its links resolved) is ~, the user name in a path is user
   for v in "$HOME" "$(readlink -f "$HOME" 2>/dev/null)"; do
     [ "${#v}" -gt 1 ] && sed+=(-e "s$d$(ere "$v")$end$d~\\1${d}g")

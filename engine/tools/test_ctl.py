@@ -99,10 +99,10 @@ class Ctl(unittest.TestCase):
         (self.tmp / "home").rmdir()
         (self.tmp / "home").symlink_to(real)
         self.env.update(USER="test", LOGNAME="test")
-        for said in (f"{real}/x", "/run/media/test/disk", "/test the test.log", "a\x1b[31mred\x07b\tc"):
+        for said in (f"{real}/x", "/run/media/test/disk", "(`/mnt/test`)", "/test the test.log", "a\x1b[31mred\x07b\tc"):
             self.ctl("remove", said, ok=False)
         out = [line.split('"')[1] for line in self.ctl("log").stdout.splitlines()]
-        self.assertEqual(out, ["~/x", "/run/media/user/disk", "/test the test.log", "aredb c"])
+        self.assertEqual(out, ["~/x", "/run/media/user/disk", "(`/mnt/user`)", "/test the test.log", "aredb c"])
 
     def test_log_is_trimmed_while_it_grows(self):
         log = self.tmp / "home/.local/state/dynb/dynb.log"
