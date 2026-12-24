@@ -136,7 +136,7 @@ busctl --user list | grep StatusNotifierItem | grep -w dynb   # DynB's own tray 
 ~/dynb/engine/hyprland/ctl.sh bench 10         # prints cpu, rss_avg, fps, per-part costs
 ```
 
-Report to the user: the tag installed, the `bench` output (cpu, rss_avg, fps), and whether the tray icon shows. Logs if anything fails: `$XDG_RUNTIME_DIR/dynb/rust.log` and `$XDG_RUNTIME_DIR/dynb/build.log`.
+Report to the user: the tag installed, the `bench` output (cpu, rss_avg, fps), and whether the tray icon shows. Logs if anything fails: `~/.local/state/dynb/dynb.log` (`ctl.sh log`), `$XDG_RUNTIME_DIR/dynb/rust.log` and `$XDG_RUNTIME_DIR/dynb/build.log`.
 
 ## Update
 

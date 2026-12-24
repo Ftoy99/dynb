@@ -21,6 +21,8 @@ use std::{path::PathBuf, process::Command};
 
 #[path = "../../src/icon.rs"]
 mod icon;
+#[path = "../../src/log.rs"]
+mod log;
 #[path = "../../src/shared.rs"]
 mod shared;
 #[cfg(any(windows, test))]
@@ -117,7 +119,10 @@ fn ctl_job(args: Vec<String>, slot: Arc<Mutex<Job>>, ctx: egui::Context) {
                 let s = String::from_utf8_lossy(&a).trim().to_string();
                 if s.is_empty() { String::from_utf8_lossy(&b).trim().to_string() } else { s }
             }
-            Err(e) => format!("failed to run ctl.sh: {e}"),
+            Err(e) => {
+                log::error(&format!("cannot run ctl.sh: {e}"));
+                format!("failed to run ctl.sh: {e}")
+            }
         };
         *slot.lock().unwrap() = Job::Done(txt);
         ctx.request_repaint();
@@ -240,7 +245,10 @@ fn fetch_catalogue() -> Catalogue {
     let remote = http_get(&format!("{RAW}{rf}/backgrounds/index.json")).and_then(|b| serde_json::from_slice::<Index>(&b).ok());
     let (mut presets, online, source) = match remote {
         Some(i) => (i.backgrounds, true, "GitHub".to_string()),
-        None => (load_local_index(), false, "local copy (GitHub unreachable)".to_string()),
+        None => {
+            log::error("cannot reach GitHub, showing the local catalogue");
+            (load_local_index(), false, "local copy (GitHub unreachable)".to_string())
+        }
     };
     presets.retain(|p| safe_id(&p.id));
     for mut l in local_folders() {
@@ -540,6 +548,10 @@ impl Store {
                     win::set_autostart(self.autostart);
                     self.autostart = win::autostart();
                 }
+                if ui.button("Open log").on_hover_text("what DynB did, for bug reports").clicked() {
+                    self.note = format!("log: {}", log::scrub(&log::path().display().to_string()));
+                    open_log();
+                }
                 if let Some(args) = run {
                     ctl_job(args.into_iter().map(String::from).collect(), self.wall_job.clone(), ui.ctx().clone());
                 }
@@ -623,6 +635,13 @@ fn cap(k: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+fn open_log() {
+    #[cfg(windows)]
+    win::open(&log::path());
+    #[cfg(not(windows))]
+    spawn_reaped(Command::new("xdg-open").arg(log::path()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
+}
+
 fn set_setting(key: &str, val: &str) {
     let p = settings_path();
     let old = std::fs::read_to_string(&p).unwrap_or_default();
@@ -643,7 +662,9 @@ fn set_setting(key: &str, val: &str) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&p, out);
+    if let Err(e) = std::fs::write(&p, out) {
+        log::error(&format!("cannot save the settings: {e}"));
+    }
 }
 
 /// Ids in the `PRESETS` setting (comma- or space-separated).
@@ -829,6 +850,7 @@ impl eframe::App for Store {
 }
 
 fn main() -> eframe::Result {
+    log::start("store");
     // the icon comes as A, R, G, B
     let mut rgba = icon::pixmap(64, false);
     rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.rotate_left(1));
@@ -841,7 +863,12 @@ fn main() -> eframe::Result {
             .with_min_inner_size([420.0, 400.0]),
         ..Default::default()
     };
-    eframe::run_native("dynb-store", opts, Box::new(|cc| Ok(Box::new(Store::new(cc)))))
+    let r = eframe::run_native("dynb-store", opts, Box::new(|cc| Ok(Box::new(Store::new(cc)))));
+    match &r {
+        Ok(()) => log::write("stopped: window closed"),
+        Err(e) => log::write(&format!("stopped: cannot open the window: {e}")),
+    }
+    r
 }
 
 #[cfg(test)]

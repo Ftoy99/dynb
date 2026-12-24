@@ -30,5 +30,5 @@ body:
     id: log
     attributes:
       label: Log or benchmark
-      description: 'Linux: `$XDG_RUNTIME_DIR/dynb/rust.log`. Windows: `%LOCALAPPDATA%\dynb\run\rust.log`. For slowness on Linux, the table from `ctl.sh bench-copy`.'
+      description: 'The last lines of the log. Linux: `~/.local/state/dynb/dynb.log` (or `ctl.sh log`). Windows: `%LOCALAPPDATA%\dynb\dynb.log`. Both have an Open log button in the DynB window. For slowness on Linux, also the table from `ctl.sh bench-copy`.'
       render: text

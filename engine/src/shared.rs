@@ -23,8 +23,9 @@ fn env_dir(var: &str) -> PathBuf {
 /// Start `cmd` and let it run on; collected when it ends, so no zombie stays behind.
 #[cfg(not(windows))]
 pub fn spawn_reaped(cmd: &mut std::process::Command) {
-    if let Ok(mut child) = cmd.spawn() {
-        std::thread::spawn(move || child.wait());
+    match cmd.spawn() {
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(e) => crate::log::error(&format!("cannot start {}: {e}", cmd.get_program().to_string_lossy())),
     }
 }
 

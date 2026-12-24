@@ -13,6 +13,7 @@ mod bench;
 mod icon;
 #[cfg(target_os = "linux")]
 mod linux;
+mod log;
 mod report;
 #[cfg_attr(windows, allow(dead_code))] // the repo and update helpers are only used on Linux
 mod shared;
@@ -124,6 +125,8 @@ fn parse_args() -> Config {
             "--detail" => c.bench.get_or_insert_default().detail = true,
             _ => {
                 eprintln!("dynb: unknown arg {a}");
+                log::start("wallpaper");
+                log::write(&format!("stopped: unknown argument {a}"));
                 std::process::exit(2);
             }
         }
@@ -231,6 +234,8 @@ fn main() {
         shot(&cfg);
         return;
     }
+    log::start("wallpaper");
+    log::write(&format!("background {}, {} fps, speed {}", cfg.preset, cfg.fps, cfg.speed));
     os::run(cfg, start);
 }
 

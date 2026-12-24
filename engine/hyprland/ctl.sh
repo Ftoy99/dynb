@@ -17,13 +17,14 @@ usage="usage: ctl.sh <command>
                bench-check [--threshold PCT] [ID...]    measure, compare with the baseline, exit 1 if worse
                bench-report                        latest results again, without measuring
                bench-copy [all]                    last bench (or bench-all) as markdown -> clipboard
+  problems:    log                                 the last 100 lines of dynb.log
   testing:     DYNB_BIN=FILE uses that binary and never builds; DYNB_SANDBOX=DIR keeps settings,
                caches and results in DIR and allows only list and the offscreen benchmarks"
 here="$(cd "$(dirname "$0")" && pwd)"
 engine="$(dirname "$here")"; repo="$(dirname "$engine")"; bgdir="$repo/backgrounds"
 conf="${DYNB_SANDBOX:-$HOME/.config/dynb}/settings"
 case "$DYNB_SANDBOX:$1" in
-  :*|*:bench-all|*:bench-check|*:bench-baseline|*:bench-report|*:list) ;;
+  :*|*:bench-all|*:bench-check|*:bench-baseline|*:bench-report|*:list|*:log) ;;
   *:bench) case "$2" in *[!0-9]*) ;; *) echo "live bench is off in a sandbox" >&2; exit 1 ;; esac ;;
   *) echo "'$1' is off in a sandbox" >&2; exit 1 ;;
 esac
@@ -38,9 +39,17 @@ rt="${DYNB_SANDBOX:-${XDG_RUNTIME_DIR:-/tmp}/dynb}"; mkdir -p "$rt"
 cache="${DYNB_SANDBOX:-$HOME/.cache/dynb}"; mkdir -p "$cache"
 state_dir="${DYNB_SANDBOX:-$HOME/.local/state/dynb}"
 target="${DYNB_TARGET:-$engine/target}"; bin="${DYNB_BIN:-$target/release/dynb}"
+logfile="${DYNB_SANDBOX:-${XDG_STATE_HOME:-$HOME/.local/state}/dynb}/dynb.log"
+# a line in the log the wallpaper and the store write too (engine/src/log.rs); never fails
+log() {
+  local m="${1//$'\n'/ }" tilde='~'
+  [ "${#HOME}" -gt 1 ] && m="${m//"$HOME"/$tilde}"
+  { mkdir -p "${logfile%/*}" && printf '%s ctl: %s\n' "$(date '+%F %T')" "$m" >> "$logfile"; } 2>/dev/null
+  return 0
+}
 # DYNB_TEST=1: never restart the wallpaper or pop notifications (scripted tests)
-note() { [ -z "$DYNB_TEST" ] && command -v notify-send >/dev/null && notify-send -a DynB "DynB" "$1"; echo "$1"; }
-die() { echo "$1" >&2; exit 1; }
+note() { log "$1"; [ -z "$DYNB_TEST" ] && command -v notify-send >/dev/null && notify-send -a DynB "DynB" "$1"; echo "$1"; }
+die() { log "$1"; echo "$1" >&2; exit 1; }
 # an update must finish even if the store window that started it is closed
 trap '' PIPE
 setkey() { sed -i "s/^$1=.*/$1=$2/" "$conf"; grep -q "^$1=" "$conf" || echo "$1=$2" >> "$conf"; }
@@ -151,11 +160,13 @@ build() {
   esac
   echo "building (log: $rt/build.log)..."
   : > "$cache/unbuilt" # until a build succeeds
+  log "building the program"
   if (cd "$engine" && CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then
-    rm -f "$cache/unbuilt" "$bin.ready"; touch "$bin"; return 0
+    rm -f "$cache/unbuilt" "$bin.ready"; touch "$bin"; log "build finished"; return 0
   fi
   # a half-finished build may have written the program: keep it stale, so it is built again
   [ -f "$bin" ] && touch -d @0 "$bin"
+  log "build failed: $(grep -m1 '^error' "$rt/build.log" || tail -n 1 "$rt/build.log")"
   tail -20 "$rt/build.log" >&2; return 1
 }
 # --shot render of background ID: shot ID SECS RENDER_WxH OUT [SAVE_WxH]
@@ -228,6 +239,7 @@ use_bg() {
   valid_id "$1"
   present "$1" && { ! system || installed_ids | grep -qx "$1"; } || die "$1 is not installed: ctl.sh install $1"
   setkey PRESET "$1"
+  log "background changed to $1"
   build --if-stale || die "build failed, see $rt/build.log"
   restart_if_running
   echo "using $1"
@@ -351,7 +363,7 @@ latest_tag() {
   rm -f "$body"
 }
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }  # $1 > $2
-write_update() { printf 'checked=%s\nahead=%s\nlatest=%s\nresult=%s\n' "$(date +%s)" "$1" "$2" "$3" > "$cache/update"; }
+write_update() { [ "$3" = "$(last_check result)" ] || log "updates: $3"; printf 'checked=%s\nahead=%s\nlatest=%s\nresult=%s\n' "$(date +%s)" "$1" "$2" "$3" > "$cache/update"; }
 last_check() { sed -n "s/^$1=//p" "$cache/update" 2>/dev/null; }
 # a failed check keeps what the last one found; the tray tries again in 15 minutes
 check_failed() { write_update "$(last_check ahead)" "$(last_check latest)" "check failed (offline?)"; echo "check failed (offline?)"; }
@@ -408,7 +420,7 @@ pull_source() {
     return 0
   fi
   cur=$(local_version); tag=$(latest_tag)
-  [ -z "$tag" ] && { echo "no release found (offline?)" >&2; return 1; }
+  [ -z "$tag" ] && { log "update failed: no release found (offline?)"; echo "no release found (offline?)" >&2; return 1; }
   newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; return 2; }
   git -C "$repo" fetch -q --tags origin || { note "Update failed (offline?)" >&2; return 1; }
   commit=$(verify_tag "$tag") || {
@@ -487,6 +499,7 @@ update_prebuilt() (
   write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
 )
 update() {
+  log "update started (have v$(local_version))"
   if prebuilt; then
     update_prebuilt
     case $? in 1) return 1 ;; 2) return 0 ;; esac
@@ -621,7 +634,7 @@ case "$1" in
   pause) [ "$(state)" = running ] && toggle_pause ;;
   resume) [ "$(state)" = paused ] && toggle_pause ;;
   start) [ "$(state)" = off ] && start ;;
-  stop) stop ;;
+  stop) pids >/dev/null && log "stopping the wallpaper"; stop ;;
   restart) start ;;
   monitors)
     case "$2" in different | same) ;; *) die "usage: ctl.sh monitors different|same" ;; esac
@@ -640,6 +653,7 @@ case "$1" in
   verify) verify_tag "$2" ;;
   build) case "$2" in --if-stale | --start) auto=1 ;; esac; build "$2" ;;
   full) full ;;
+  log) tail -n 100 "$logfile" 2>/dev/null || echo "no log yet" ;;
   bench) if [ -z "$2" ] || [[ "$2" =~ ^[0-9]+$ ]]; then bench_live "$2"; else bench_offline "$2" "$3"; fi ;;
   bench-all) suite run "${@:2}" ;;
   bench-check) suite check "${@:2}" ;;

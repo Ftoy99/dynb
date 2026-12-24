@@ -17,6 +17,7 @@ use ksni::{
 };
 
 use crate::{
+    log,
     shared::*,
     icon::pixmap,
     tray::{self, Shared, REFRESH},
@@ -155,7 +156,10 @@ fn launch_store() {
     let exe = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("dynb-store")));
     match exe {
         Some(p) if p.exists() => detached(&format!("'{}'", p.display())),
-        _ => detached("notify-send dynb 'dynb-store not built: run cargo build --release in engine/'"),
+        _ => {
+            log::error("the DynB window (dynb-store) is not built");
+            detached("notify-send dynb 'dynb-store not built: run cargo build --release in engine/'")
+        }
     }
 }
 
@@ -212,6 +216,7 @@ pub fn spawn(sh: Arc<Shared>) -> std::thread::Thread {
             Ok(h) => h,
             Err(e) => {
                 eprintln!("dynb: tray unavailable: {e}");
+                log::write(&format!("tray unavailable: {e}"));
                 return;
             }
         };

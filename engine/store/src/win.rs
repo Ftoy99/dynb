@@ -60,7 +60,7 @@ mod sys {
 
     /// The `ctl.sh` commands the Windows window uses. Returns the line to show.
     pub fn ctl(args: &[&str]) -> String {
-        match args {
+        let line = match args {
             ["use", id] => set_and_start("PRESET", id),
             ["fps", f] => set_and_start("FPS", f),
             ["monitors", m] => set_and_start("MONITORS", m),
@@ -70,11 +70,16 @@ mod sys {
             ["check"] => check(),
             ["update"] => open_releases(),
             _ => format!("not on Windows: {}", args.join(" ")),
+        };
+        if !line.is_empty() {
+            crate::log::write(&line);
         }
+        line
     }
 
     fn set_and_start(key: &str, val: &str) -> String {
         crate::set_setting(key, val);
+        crate::log::write(&format!("setting {key}={val}, restarting the wallpaper"));
         start()
     }
 
@@ -118,6 +123,18 @@ mod sys {
         // SAFETY: both strings are NUL-terminated and outlive the call; the URL is fixed
         let r = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };
         if r as isize > 32 { "opened the download page".into() } else { format!("open {RELEASES}") }
+    }
+
+    /// Open a file with its program; .log may have none, so Notepad then.
+    pub fn open(file: &std::path::Path) {
+        let (verb, path) = (wide("open"), wide(&file.to_string_lossy()));
+        // SAFETY: both strings are NUL-terminated and outlive the call
+        let r = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), path.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+        if r as isize <= 32
+            && let Err(e) = Command::new("notepad.exe").arg(file).spawn()
+        {
+            crate::log::error(&format!("cannot open the log: {e}"));
+        }
     }
 
     /// What the Run value holds for this copy.

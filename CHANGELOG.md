@@ -4,6 +4,9 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- A log of what DynB does (`dynb.log`, kept across restarts) for bug reports: the Open log button in the DynB window, or `ctl.sh log` on Linux.
+
 ### Changed
 - A source install at a release now downloads the release's signed programs instead of compiling them, so updates take seconds, and adding or removing a background needs no build. It still compiles for your own changes, on `main`, and where the download does not run; compiling is now several times faster, for a slightly bigger program.
 

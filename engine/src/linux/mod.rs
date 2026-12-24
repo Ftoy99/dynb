@@ -43,7 +43,7 @@ use wayland_client::{
     Connection, Proxy, QueueHandle,
 };
 
-use crate::{api, backgrounds, blit_screen, report, tray::Shared, write_state, Config};
+use crate::{api, backgrounds, blit_screen, log, report, tray::Shared, write_state, Config};
 
 /// SIGUSR1 = toggle pause (ctl.sh); handled in the main loop.
 static SIG_TOGGLE: AtomicBool = AtomicBool::new(false);
@@ -85,6 +85,7 @@ fn retire_others() {
         // offscreen runs and windows are not wallpapers
         let cmd = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
         if !cmd.split(|&b| b == 0).any(|a| matches!(a, b"--bench" | b"--shot" | b"--window")) {
+            log::write(&format!("replacing the older wallpaper (process {pid})"));
             unsafe { libc::kill(pid, libc::SIGTERM) };
         }
     }
@@ -216,8 +217,16 @@ impl App {
         });
     }
 
+    fn screen_name(&self, s: &Screen) -> String {
+        match &s.output {
+            Some(o) => self.output_state.info(o).and_then(|i| i.name).unwrap_or_else(|| "?".into()),
+            None => "window".into(),
+        }
+    }
+
     fn drop_screen(&mut self, i: usize) {
         let s = self.screens.remove(i);
+        log::write(&format!("screen {} removed", self.screen_name(&s)));
         if let Some(es) = s.egl_surface {
             let _ = self.gl.egl.make_current(self.gl.display, None, None, Some(self.gl.context));
             let _ = self.gl.egl.destroy_surface(self.gl.display, es);
@@ -252,6 +261,7 @@ impl App {
             if self.gpu.is_none() {
                 let g = report::gl_strings(self.glc.as_ref().unwrap());
                 eprintln!("GPU {} | {}", g.0, g.1);
+                log::write(&format!("GPU {}, driver {}", g.0, g.1));
                 self.gpu = Some(g);
                 if !self.cfg.window {
                     report::write_info(&self.cfg, self.gpu.as_ref());
@@ -266,6 +276,9 @@ impl App {
         if self.cfg.same {
             s.world = None; // others may still show it at the old size
         }
+        let what = if old == (0, 0) { "added" } else { "resized" };
+        let shown = &self.screens[i];
+        log::write(&format!("screen {} {what}: {}x{} pixels, scale {}", self.screen_name(shown), new.0, new.1, shown.scale));
         let twin = self.screens.iter().find(|s| self.cfg.same && s.size == new && s.world.is_some());
         if let Some(k) = twin.map(|s| s.world) {
             self.screens[i].world = k;
@@ -306,7 +319,8 @@ impl App {
                 let Some(es) = s.egl_surface else { continue };
                 let t = Instant::now();
                 let read = first.as_ref().map_or(es, |f| f.1);
-                if gl.egl.make_current(gl.display, Some(es), Some(read), Some(gl.context)).is_err() {
+                if let Err(e) = gl.egl.make_current(gl.display, Some(es), Some(read), Some(gl.context)) {
+                    log::error(&format!("cannot draw on a screen: {e}"));
                     continue;
                 }
                 if first.is_some() {
@@ -342,7 +356,7 @@ impl App {
         let names: Vec<String> = self
             .screens
             .iter()
-            .map(|s| s.output.as_ref().and_then(|o| self.output_state.info(o)).and_then(|i| i.name).unwrap_or_else(|| "?".into()))
+            .map(|s| self.screen_name(s))
             .collect();
         report::write_usage(&mut self.worlds, &mut self.u, fps, &names);
     }
@@ -489,12 +503,15 @@ pub fn run(cfg: Config, start: Instant) {
     let publish = Duration::from_secs(3);
     while !app.exit && !sh.quit.load(Relaxed) {
         // pause toggle: from SIGUSR1 (ctl.sh) or the tray
-        if SIG_TOGGLE.swap(false, Relaxed) {
+        let signal = SIG_TOGGLE.swap(false, Relaxed);
+        if signal {
             sh.paused.store(!sh.paused.load(Relaxed), Relaxed);
         }
         let want = sh.paused.load(Relaxed);
         if want != paused {
             paused = want;
+            let what = if paused { "paused" } else { "resumed" };
+            log::write(&format!("{what} ({})", if signal { "ctl.sh or the DynB window" } else { "tray" }));
             if let Some(t) = &tray_thread {
                 write_state(paused);
                 t.unpark(); // icon + stats now
@@ -590,6 +607,13 @@ pub fn run(cfg: Config, start: Instant) {
             log_t = Instant::now();
         }
     }
+    log::write(if sh.quit.load(Relaxed) {
+        "stopped: quit from the tray"
+    } else if app.exit {
+        "stopped: window closed"
+    } else {
+        "stopped: lost the connection to the desktop (logged out, or the compositor ended)"
+    });
 }
 
 /// Sleep in poll() on the wake pipe and (`wl`) the Wayland socket, at most

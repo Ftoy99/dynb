@@ -207,6 +207,7 @@ ctl.sh monitors different | same
 ctl.sh use <id> | install <id> | remove <id>
 ctl.sh bench [secs] | bench-all | bench-copy
 ctl.sh update
+ctl.sh log          # the last 100 lines of the log
 ```
 
 Settings live in `~/.config/dynb/settings`. More about measuring: [Benchmarking](backgrounds/README.md#benchmarking).
@@ -230,7 +231,7 @@ The guide, and how to get yours into the store with a pull request, is in [backg
 
 ## Contributing
 
-New backgrounds, speed-ups, bug reports or just a wish for a scene are all welcome: [open an issue](https://github.com/Ftoy99/dynb/issues/new/choose) or a pull request. For releases see [RELEASING.md](RELEASING.md), for AI agents [AGENTS.md](AGENTS.md).
+New backgrounds, speed-ups, bug reports or just a wish for a scene are all welcome: [open an issue](https://github.com/Ftoy99/dynb/issues/new/choose) or a pull request. When reporting a problem, attach the log (the Open log button in the DynB window). For releases see [RELEASING.md](RELEASING.md), for AI agents [AGENTS.md](AGENTS.md).
 
 <div align="center">
 

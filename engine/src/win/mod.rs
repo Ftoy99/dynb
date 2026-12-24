@@ -33,7 +33,7 @@ use windows_sys::{
     core::BOOL,
 };
 
-use crate::{Config, api, backgrounds, blit_screen, covered, report, shared, tray::Shared, write_state};
+use crate::{Config, api, backgrounds, blit_screen, covered, log, report, shared, tray::Shared, write_state};
 
 /// `dynb_ctl` message: wParam 0 = resume, 1 = pause, 2 = toggle
 const CTL_PAUSE: u32 = WM_APP + 1;
@@ -63,6 +63,7 @@ fn message_box(text: &str) {
 fn fatal(why: &str) -> ! {
     let text = format!("DynB cannot draw: {why}.\nInstall the current driver from your graphics card maker.");
     eprintln!("dynb: {why}");
+    log::write(&format!("stopped: cannot draw: {why}"));
     message_box(&text);
     std::process::exit(1);
 }
@@ -129,6 +130,13 @@ fn log_to_file() {
     }
 }
 
+/// log `msg` only when the flag changes
+fn set_and_log(flag: &AtomicBool, value: bool, msg: &str) {
+    if flag.swap(value, Relaxed) != value {
+        log::write(msg);
+    }
+}
+
 unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         CTL_PAUSE => match wp {
@@ -140,15 +148,17 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         },
         WM_CLOSE => QUIT.store(true, Relaxed),
         WM_DISPLAYCHANGE => REBUILD.store(true, Relaxed),
+        WM_ENDSESSION if wp != 0 => log::write("stopped: Windows is shutting down or signing out"),
         WM_WTSSESSION_CHANGE => match wp as u32 {
-            WTS_SESSION_LOCK => LOCKED.store(true, Relaxed),
-            WTS_SESSION_UNLOCK => LOCKED.store(false, Relaxed),
+            WTS_SESSION_LOCK => set_and_log(&LOCKED, true, "drawing paused: screen locked"),
+            WTS_SESSION_UNLOCK => set_and_log(&LOCKED, false, "drawing again: screen unlocked"),
             _ => {}
         },
         // the only power setting registered is the display state: 0 = off
         WM_POWERBROADCAST if wp as u32 == PBT_POWERSETTINGCHANGE => {
             let s = unsafe { &*(lp as *const POWERBROADCAST_SETTING) };
-            DISPLAY_OFF.store(s.Data[0] == 0, Relaxed);
+            let off = s.Data[0] == 0;
+            set_and_log(&DISPLAY_OFF, off, if off { "drawing paused: display off" } else { "drawing again: display on" });
         }
         _ if msg == TASKBAR_CREATED.load(Relaxed) => REBUILD.store(true, Relaxed),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -369,6 +379,7 @@ impl App {
         let dc = unsafe { GetDC(hwnd) };
         if !self.wgl.set_format(dc) || !self.wgl.make_current(dc) {
             eprintln!("dynb: cannot draw on {name}");
+            log::error(&format!("cannot draw on screen {name}"));
             unsafe { DestroyWindow(hwnd) };
             return;
         }
@@ -380,9 +391,12 @@ impl App {
             let glc = unsafe { glow::Context::from_loader_function(load) };
             let g = report::gl_strings(&glc);
             eprintln!("GPU {} | {}", g.0, g.1);
+            log::write(&format!("GPU {}, driver {}", g.0, g.1));
             self.gpu = Some(g);
             self.glc = Some(glc);
         }
+        let scale = unsafe { GetDpiForWindow(hwnd) } * 100 / 96;
+        log::write(&format!("screen {name}: {}x{} pixels, scale {scale}%", size.0, size.1));
         self.screens.push(Screen { hwnd, dc, monitor, name, size, world: None, hidden: false, dirty: true, frames: 0 });
         self.give_world(self.screens.len() - 1);
     }
@@ -442,6 +456,7 @@ impl App {
             let mut hwnd = create_window("dynb_wallpaper", ex, popup, [r.left, r.top, w, h]);
             if desk.as_ref().is_some_and(|d| !attach(hwnd, d, r)) {
                 eprintln!("dynb: cannot attach to the desktop");
+                log::error("cannot attach to the desktop");
                 unsafe { DestroyWindow(hwnd) };
                 hwnd = create_window("dynb_wallpaper", ex, popup, [r.left, r.top, w, h]);
                 self.on_desktop = false;
@@ -450,6 +465,12 @@ impl App {
             let name = String::from_utf16_lossy(&device[..device.iter().position(|&c| c == 0).unwrap_or(device.len())]);
             self.add_screen(hwnd, m, name.trim_start_matches(r"\\.\").to_string(), (w as u32, h as u32));
         }
+        let desktop = match &desk {
+            Some(d) if d.raised => "behind the icons (Windows 11 24H2 desktop)",
+            Some(_) => "behind the icons (classic desktop)",
+            None => "below all windows (no desktop found)",
+        };
+        log::write(&format!("{} screen(s) {desktop}", self.screens.len()));
         // warm up off screen (caches, shaders): the windows cover the old wallpaper once shown
         for s in &self.screens {
             let (Some(k), Some(canvas), Some(glc)) = (s.world, self.canvas.as_mut(), self.glc.as_ref()) else { continue };
@@ -576,6 +597,7 @@ fn retire_others() {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(w, &mut pid) };
         if (started(pid), pid) < mine {
+            log::write(&format!("replacing the older wallpaper (process {pid})"));
             unsafe { PostMessageW(w, WM_CLOSE, 0, 0) };
         }
         w = child(null_mut(), w, "dynb_ctl");
@@ -688,6 +710,7 @@ pub fn run(cfg: Config, start: Instant) {
     let mut handoff = !cfg.window;
     while !QUIT.load(Relaxed) {
         if REBUILD.swap(false, Relaxed) {
+            log::write("monitors or desktop changed, making the windows again");
             app.build();
             checked = None;
         }
@@ -695,6 +718,7 @@ pub fn run(cfg: Config, start: Instant) {
             // Explorer gone (its children die with it), or a desktop that was not there yet
             let lost = app.screens.iter().any(|s| unsafe { IsWindow(s.hwnd) } == 0);
             if !cfg.window && (lost || (app.no_icons && icons().is_some())) {
+                log::error(if lost { "lost the desktop (Explorer restarted?), making the windows again" } else { "the desktop icons appeared" });
                 app.build();
             }
             app.check();
@@ -703,6 +727,7 @@ pub fn run(cfg: Config, start: Instant) {
         let want = PAUSED.load(Relaxed);
         if want != paused {
             paused = want;
+            log::write(if paused { "paused" } else { "resumed" });
             sh.paused.store(paused, Relaxed);
             if let Some(t) = &tray {
                 write_state(paused);
@@ -738,6 +763,7 @@ pub fn run(cfg: Config, start: Instant) {
         }
         // no monitor to draw on: leave the desktop to the one that works
         if handoff && start.elapsed() > PUBLISH && another(ctl) {
+            log::write("stopped: no screen to draw on, leaving it to the other DynB");
             break;
         }
         let el = pub_t.elapsed();
@@ -783,6 +809,9 @@ pub fn run(cfg: Config, start: Instant) {
             None
         };
         wait(timer, timeout);
+    }
+    if QUIT.load(Relaxed) {
+        log::write("stopped: asked to quit (tray, or a new DynB took over)");
     }
 
     if let Some(t) = tray {

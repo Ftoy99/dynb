@@ -72,6 +72,26 @@ class Ctl(unittest.TestCase):
         lines = [f'RELEASE_KEYS="{public}"' if x.startswith("RELEASE_KEYS=") else x for x in lines]
         self.ctl_sh.write_text("\n".join(lines))
 
+    def test_log(self):
+        self.assertIn("no log yet", self.ctl("log").stdout)
+        self.offer("v2.0.0")
+        self.ctl("check")
+        self.ctl("check")  # nothing new: no second line
+        self.ctl("remove", f"{self.tmp}/home/x", ok=False)
+        out = self.ctl("log").stdout.splitlines()
+        self.assertEqual(len(out), 2, out)
+        self.assertRegex(out[0], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ctl: updates: update available: v2\.0\.0")
+        self.assertIn('bad id "~/x"', out[1])
+        log = self.tmp / "home/.local/state/dynb/dynb.log"
+        log.write_text("".join(f"{i}\n" for i in range(150)))
+        self.assertEqual(self.ctl("log").stdout.split(), [str(i) for i in range(50, 150)])
+        # a log that cannot be written changes nothing
+        log.unlink()
+        log.mkdir()
+        self.offer("v3.0.0")
+        r = self.ctl("check")
+        self.assertEqual((r.stdout.strip(), r.stderr), ("update available: v3.0.0 (you have v1.0.0)", ""))
+
     def test_offline_check_keeps_the_known_update(self):
         self.offer("v2.0.0")
         self.ctl("check")

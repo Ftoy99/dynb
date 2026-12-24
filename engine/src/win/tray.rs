@@ -19,6 +19,7 @@ use windows_sys::Win32::{
 
 use super::{CTL_PAUSE, TASKBAR_CREATED, create_window, memory, message_box, proc_us, register_class, wide};
 use crate::{
+    log,
     shared::*,
     icon::pixmap,
     tray::{self, REFRESH, Shared},
@@ -116,8 +117,8 @@ fn refresh(hwnd: HWND) {
     if let Some(d) = d {
         unsafe {
             // not there yet, or lost: add it
-            if Shell_NotifyIconW(NIM_MODIFY, &d) == 0 {
-                Shell_NotifyIconW(NIM_ADD, &d);
+            if Shell_NotifyIconW(NIM_MODIFY, &d) == 0 && Shell_NotifyIconW(NIM_ADD, &d) == 0 {
+                log::error("tray unavailable: Windows did not take the icon");
             }
         }
     }
@@ -127,6 +128,7 @@ fn refresh(hwnd: HWND) {
 fn launch_store() {
     let exe = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("dynb-store.exe")));
     if exe.and_then(|p| Command::new(p).spawn().ok()).is_none() {
+        log::error("dynb-store.exe could not be started");
         message_box("dynb-store.exe could not be started. It belongs next to dynb.exe.");
     }
 }
