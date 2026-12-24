@@ -150,7 +150,7 @@ jobs:
       - name: The packaged program starts
         shell: bash
         run: |
-          unzip -q dynb-*-windows-x86_64.zip -d unpacked
+          python -m zipfile -e dynb-*-windows-x86_64.zip unpacked
           [ "$(unpacked/dynb/dynb.exe --version | tr -d '\r')" = "dynb ${{ needs.check.outputs.version }}" ]
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
