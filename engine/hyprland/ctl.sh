@@ -40,10 +40,21 @@ cache="${DYNB_SANDBOX:-$HOME/.cache/dynb}"; mkdir -p "$cache"
 state_dir="${DYNB_SANDBOX:-$HOME/.local/state/dynb}"
 target="${DYNB_TARGET:-$engine/target}"; bin="${DYNB_BIN:-$target/release/dynb}"
 logfile="${DYNB_SANDBOX:-${XDG_STATE_HOME:-$HOME/.local/state}/dynb}/dynb.log"
+ere() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 # a line in the log the wallpaper and the store write too (engine/src/log.rs); never fails
 log() {
-  local m="${1//$'\n'/ }" tilde='~'
-  [ "${#HOME}" -gt 1 ] && m="${m//"$HOME"/$tilde}"
+  local m v d=$'\001' end="(/|\\.?\$|\\.[[:space:]]|[][:space:]\"':),;!])" sed=()
+  # as log.rs: the home folder (also with its links resolved) is ~, the user name in a path is user
+  for v in "$HOME" "$(readlink -f "$HOME" 2>/dev/null)"; do
+    [ "${#v}" -gt 1 ] && sed+=(-e "s$d$(ere "$v")$end$d~\\1${d}g")
+  done
+  for v in "$USER" "$LOGNAME" "${HOME##*/}"; do
+    [ "${#v}" -gt 1 ] && [ "$v" != root ] && sed+=(-e "s$d([^[:space:]\"'(=]/)$(ere "$v")$end$d\\1user\\2${d}g")
+  done
+  m=$(printf '%s' "$1" | LC_ALL=C sed $'s/\e\\[[0-9;?]*[@-~]//g' | tr '\n\r\t' '   ' | tr -d '\000-\037\177' | sed -E "${sed[@]}" -e '')
+  # over 1 MB: one old copy, and its last lines stay
+  [ "$(stat -c %s "$logfile" 2>/dev/null || echo 0)" -gt 1048576 ] && mv -f "$logfile" "$logfile.old" 2>/dev/null &&
+    tail -n 100 "$logfile.old" >> "$logfile"
   { mkdir -p "${logfile%/*}" && printf '%s ctl: %s\n' "$(date '+%F %T')" "$m" >> "$logfile"; } 2>/dev/null
   return 0
 }
@@ -163,7 +174,7 @@ build() {
   echo "building (log: $rt/build.log)..."
   : > "$cache/unbuilt" # until a build succeeds
   log "building the program"
-  if (cd "$engine" && CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then
+  if (cd "$engine" && CARGO_TERM_COLOR=never CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then
     rm -f "$cache/unbuilt" "$bin.ready"; touch "$bin"; log "build finished"; return 0
   fi
   # a half-finished build may have written the program: keep it stale, so it is built again

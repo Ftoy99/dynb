@@ -92,6 +92,34 @@ class Ctl(unittest.TestCase):
         r = self.ctl("check")
         self.assertEqual((r.stdout.strip(), r.stderr), ("update available: v3.0.0 (you have v1.0.0)", ""))
 
+    def test_log_keeps_private_and_control_characters_out(self):
+        # a home that is a link, and a user name that is a common word
+        real = self.tmp / "people/test"
+        real.mkdir(parents=True)
+        (self.tmp / "home").rmdir()
+        (self.tmp / "home").symlink_to(real)
+        self.env.update(USER="test", LOGNAME="test")
+        for said in (f"{real}/x", "/run/media/test/disk", "/test the test.log", "a\x1b[31mred\x07b\tc"):
+            self.ctl("remove", said, ok=False)
+        out = [line.split('"')[1] for line in self.ctl("log").stdout.splitlines()]
+        self.assertEqual(out, ["~/x", "/run/media/user/disk", "/test the test.log", "aredb c"])
+
+    def test_log_is_trimmed_while_it_grows(self):
+        log = self.tmp / "home/.local/state/dynb/dynb.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("".join(f"{i}\n" for i in range(200000)))
+        self.ctl("remove", "!", ok=False)
+        lines = log.read_text().splitlines()
+        self.assertEqual((len(lines), lines[0], lines[99]), (101, "199900", "199999"))
+        self.assertGreater((log.parent / "dynb.log.old").stat().st_size, 1 << 20)
+
+    def test_the_log_has_the_reason_of_a_failed_build(self):
+        self.env["CARGO_TERM_COLOR"] = "always"
+        self.stub("cargo", r"""[ "$CARGO_TERM_COLOR" = never ] && e=error || e=$(printf '\033[31merror\033[0m')
+echo "$e: the real reason"; echo "warning: the last line"; exit 1""")
+        self.ctl("build", ok=False)
+        self.assertIn("build failed: error: the real reason", self.ctl("log").stdout)
+
     def test_offline_check_keeps_the_known_update(self):
         self.offer("v2.0.0")
         self.ctl("check")

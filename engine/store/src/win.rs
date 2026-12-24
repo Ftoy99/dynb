@@ -50,10 +50,15 @@ mod sys {
         s.encode_utf16().chain([0]).collect()
     }
 
+    /// A program of Windows by full path: a bare name is looked up next to our own exe first.
+    fn system32(exe: &str) -> std::path::PathBuf {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        std::path::Path::new(&root).join("System32").join(exe)
+    }
+
     /// The curl that ships with Windows, by full path: never one found next to the exe.
     pub fn curl() -> Command {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        let mut c = Command::new(std::path::Path::new(&root).join(r"System32\curl.exe"));
+        let mut c = Command::new(system32("curl.exe"));
         c.creation_flags(CREATE_NO_WINDOW);
         c
     }
@@ -131,7 +136,7 @@ mod sys {
         // SAFETY: both strings are NUL-terminated and outlive the call
         let r = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), path.as_ptr(), null(), null(), SW_SHOWNORMAL) };
         if r as isize <= 32
-            && let Err(e) = Command::new("notepad.exe").arg(file).spawn()
+            && let Err(e) = Command::new(system32("notepad.exe")).arg(file).spawn()
         {
             crate::log::error(&format!("cannot open the log: {e}"));
         }

@@ -226,7 +226,7 @@ impl App {
 
     fn drop_screen(&mut self, i: usize) {
         let s = self.screens.remove(i);
-        log::write(&format!("screen {} removed", self.screen_name(&s)));
+        log::repeated(&format!("screen {} removed", self.screen_name(&s)));
         if let Some(es) = s.egl_surface {
             let _ = self.gl.egl.make_current(self.gl.display, None, None, Some(self.gl.context));
             let _ = self.gl.egl.destroy_surface(self.gl.display, es);
@@ -278,7 +278,7 @@ impl App {
         }
         let what = if old == (0, 0) { "added" } else { "resized" };
         let shown = &self.screens[i];
-        log::write(&format!("screen {} {what}: {}x{} pixels, scale {}", self.screen_name(shown), new.0, new.1, shown.scale));
+        log::repeated(&format!("screen {} {what}: {}x{} pixels, scale {}", self.screen_name(shown), new.0, new.1, shown.scale));
         let twin = self.screens.iter().find(|s| self.cfg.same && s.size == new && s.world.is_some());
         if let Some(k) = twin.map(|s| s.world) {
             self.screens[i].world = k;

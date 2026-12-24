@@ -133,7 +133,7 @@ fn log_to_file() {
 /// log `msg` only when the flag changes
 fn set_and_log(flag: &AtomicBool, value: bool, msg: &str) {
     if flag.swap(value, Relaxed) != value {
-        log::write(msg);
+        log::repeated(msg);
     }
 }
 
@@ -396,7 +396,7 @@ impl App {
             self.glc = Some(glc);
         }
         let scale = unsafe { GetDpiForWindow(hwnd) } * 100 / 96;
-        log::write(&format!("screen {name}: {}x{} pixels, scale {scale}%", size.0, size.1));
+        log::repeated(&format!("screen {name}: {}x{} pixels, scale {scale}%", size.0, size.1));
         self.screens.push(Screen { hwnd, dc, monitor, name, size, world: None, hidden: false, dirty: true, frames: 0 });
         self.give_world(self.screens.len() - 1);
     }
@@ -470,7 +470,7 @@ impl App {
             Some(_) => "behind the icons (classic desktop)",
             None => "below all windows (no desktop found)",
         };
-        log::write(&format!("{} screen(s) {desktop}", self.screens.len()));
+        log::repeated(&format!("{} screen(s) {desktop}", self.screens.len()));
         // warm up off screen (caches, shaders): the windows cover the old wallpaper once shown
         for s in &self.screens {
             let (Some(k), Some(canvas), Some(glc)) = (s.world, self.canvas.as_mut(), self.glc.as_ref()) else { continue };
@@ -710,7 +710,7 @@ pub fn run(cfg: Config, start: Instant) {
     let mut handoff = !cfg.window;
     while !QUIT.load(Relaxed) {
         if REBUILD.swap(false, Relaxed) {
-            log::write("monitors or desktop changed, making the windows again");
+            log::repeated("monitors or desktop changed, making the windows again");
             app.build();
             checked = None;
         }
