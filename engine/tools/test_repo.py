@@ -89,6 +89,9 @@ class Repo(unittest.TestCase):
             tmp = pathlib.Path(tmp)
             for exe in ("dynb.exe", "dynb-store.exe"):
                 (tmp / exe).write_bytes(b"MZ")
+            with self.assertRaises(SystemExit):
+                pack.pack("v0.0.0", tmp, tmp)
+            (tmp / "dynb.exe").write_bytes(pack.WINDOWS_10)
             names = set(zipfile.ZipFile(pack.pack("v0.0.0", tmp, tmp)).namelist())
         ids = {f.split("/")[1] for f in self.files if re.fullmatch(r"backgrounds/\w+/src/mod\.rs", f)}
         want = {f"dynb/backgrounds/{i}/preview.png" for i in ids} | {"dynb/dynb.exe", "dynb/dynb-store.exe", "dynb/backgrounds/index.json"}

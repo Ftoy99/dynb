@@ -18,7 +18,8 @@ use ksni::{
 
 use crate::{
     shared::*,
-    tray::{self, pixmap, Shared, REFRESH},
+    icon::pixmap,
+    tray::{self, Shared, REFRESH},
 };
 
 /// Engine update check interval (git fetch only).

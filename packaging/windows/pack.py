@@ -7,6 +7,7 @@ window, the catalogue with each background's manifest and preview. Used by CI an
 import hashlib, pathlib, sys, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+WINDOWS_10 = b"8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a"
 
 
 def files(bin_dir):
@@ -19,6 +20,9 @@ def files(bin_dir):
 
 
 def pack(version, bin_dir, out_dir):
+    # without its manifest (engine/build.rs) Windows 11 never shows the wallpaper window
+    if WINDOWS_10 not in (bin_dir / "dynb.exe").read_bytes():
+        sys.exit("dynb.exe has no Windows 10/11 manifest")
     path = out_dir / f"dynb-{version}-windows-x86_64.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for src, name in files(bin_dir):

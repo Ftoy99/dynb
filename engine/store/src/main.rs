@@ -19,6 +19,8 @@ use std::{
 #[cfg(not(windows))]
 use std::{path::PathBuf, process::Command};
 
+#[path = "../../src/icon.rs"]
+mod icon;
 #[path = "../../src/shared.rs"]
 mod shared;
 #[cfg(any(windows, test))]
@@ -834,10 +836,14 @@ impl eframe::App for Store {
 }
 
 fn main() -> eframe::Result {
+    // the icon comes as A, R, G, B
+    let mut rgba = icon::pixmap(64, false);
+    rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.rotate_left(1));
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("DynB")
             .with_app_id("dynb-store")
+            .with_icon(egui::IconData { rgba, width: 64, height: 64 })
             .with_inner_size([760.0, 720.0])
             .with_min_inner_size([420.0, 400.0]),
         ..Default::default()

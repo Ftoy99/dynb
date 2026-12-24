@@ -20,7 +20,8 @@ use windows_sys::Win32::{
 use super::{CTL_PAUSE, TASKBAR_CREATED, create_window, memory, message_box, proc_us, register_class, wide};
 use crate::{
     shared::*,
-    tray::{self, REFRESH, Shared, pixmap},
+    icon::pixmap,
+    tray::{self, REFRESH, Shared},
 };
 
 const RELEASES: &str = "https://github.com/Ftoy99/dynb/releases/latest";

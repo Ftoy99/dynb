@@ -70,7 +70,7 @@ fn fatal(why: &str) -> ! {
 fn register_class(name: &str, proc: WNDPROC) {
     let name = wide(name);
     let mut c: WNDCLASSW = unsafe { zeroed() };
-    c.style = CS_OWNDC;
+    // no CS_OWNDC: Windows does not allow it for the layered windows of the 24H2 desktop
     c.lpfnWndProc = proc;
     c.hInstance = unsafe { GetModuleHandleW(null()) };
     c.hCursor = unsafe { LoadCursorW(null_mut(), IDC_ARROW) };
@@ -248,14 +248,15 @@ fn desktop() -> Option<Desktop> {
 /// Make `hwnd` part of the desktop at `rect` (screen coordinates); false if Windows refuses.
 fn attach(hwnd: HWND, d: &Desktop, rect: RECT) -> bool {
     unsafe {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as isize);
+        if SetParent(hwnd, d.parent).is_null() {
+            return false;
+        }
+        // only once it is a child: set before, Windows never shows the window
         if d.raised {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED as isize);
             SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
-        }
-        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as isize);
-        if SetParent(hwnd, d.parent).is_null() {
-            return false;
         }
         let mut p = POINT { x: rect.left, y: rect.top };
         ScreenToClient(d.parent, &mut p);

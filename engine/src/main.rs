@@ -10,6 +10,7 @@
 mod api;
 mod backgrounds;
 mod bench;
+mod icon;
 #[cfg(target_os = "linux")]
 mod linux;
 mod report;
