@@ -583,6 +583,7 @@ dependencies = [
  "smithay-client-toolkit 0.21.1",
  "wayland-client",
  "wayland-egl",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
