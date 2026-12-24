@@ -134,8 +134,8 @@ impl X {
     fn click_through(&self, w: xlib::Window) {
         let Ok(fx) = xfixes::Xlib::open() else { return };
         unsafe {
-            let (mut major, minor) = (5, 0);
-            (fx.XFixesQueryVersion)(self.dpy, &mut major, &minor);
+            let (mut major, mut minor) = (5, 0);
+            (fx.XFixesQueryVersion)(self.dpy, &mut major, &mut minor);
             let none = (fx.XFixesCreateRegion)(self.dpy, std::ptr::null_mut(), 0);
             (fx.XFixesSetWindowShapeRegion)(self.dpy, w, 2 /* ShapeInput */, 0, 0, none);
             (fx.XFixesDestroyRegion)(self.dpy, none);
@@ -243,7 +243,7 @@ impl X {
             let state = self.property(w, "_NET_WM_STATE");
             let big = state.contains(&full) || (state.contains(&max_v) && state.contains(&max_h));
             let desktop = self.property(w, "_NET_WM_DESKTOP").first().copied();
-            // GNOME's XWayland has no current-desktop number: there, only "hidden" tells
+            // some XWayland sessions give no current-desktop number: then only "hidden" tells
             let elsewhere = desktop.zip(current).is_some_and(|(d, c)| d != 0xFFFF_FFFF && d != c);
             if !big || elsewhere || state.contains(&hidden) {
                 continue;
