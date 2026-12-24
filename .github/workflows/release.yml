@@ -107,3 +107,33 @@ jobs:
           files: |
             ${{ steps.pkg.outputs.name }}.tar.gz
             ${{ steps.pkg.outputs.name }}.tar.gz.sha256
+
+  # after the release job: it checked the tag's signature and version, and made the release
+  windows:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+
+      - name: Build
+        working-directory: engine
+        run: cargo build --release --locked --workspace
+
+      - name: Package
+        run: python packaging/windows/pack.py "${{ github.ref_name }}"
+
+      - name: Attach the Windows zip
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            dynb-${{ github.ref_name }}-windows-x86_64.zip
+            dynb-${{ github.ref_name }}-windows-x86_64.zip.sha256

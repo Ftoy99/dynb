@@ -15,6 +15,8 @@ To change the key, add the new public key as a second line in `RELEASE_KEYS`, sh
 
 ## Steps
 
+CI runs an install, remove and update test on every push to `main`. It compiles, so locally it only runs when asked: `DYNB_INSTALL_TEST=1 python3 -m unittest discover -v -s engine/tools -p test_install.py`.
+
 1. If not done yet on `main`, bump `version` in `engine/Cargo.toml` (crate `dynb`) and `engine/store/Cargo.toml` (crate `dynb-store`) to the same `X.Y.Z`. Run `cargo build` in `engine/` so `Cargo.lock` follows.
 2. In `CHANGELOG.md`, move the `[Unreleased]` items into a new `## [X.Y.Z] - YYYY-MM-DD` section and update the compare links at the bottom.
 3. Commit on `main`: `git commit -am "Release vX.Y.Z"`.
@@ -24,7 +26,7 @@ To change the key, add the new public key as a second line in `RELEASE_KEYS`, sh
    engine/hyprland/ctl.sh verify vX.Y.Z    # prints the commit when the signature is good
    git push origin main vX.Y.Z
    ```
-5. `.github/workflows/release.yml` runs on the tag: checks the tag signature and that the tag matches the Cargo versions, builds, packages `dynb-vX.Y.Z-linux-x86_64.tar.gz` and publishes the GitHub Release with the notes from that CHANGELOG section.
+5. `.github/workflows/release.yml` runs on the tag: checks the tag signature and that the tag matches the Cargo versions, builds, packages `dynb-vX.Y.Z-linux-x86_64.tar.gz` and publishes the GitHub Release with the notes from that CHANGELOG section. A second job then builds on Windows and attaches `dynb-vX.Y.Z-windows-x86_64.zip` (packed by `packaging/windows/pack.py`); if it fails, the release is out without the zip until you re-run that job. The zip is not signed.
 
 6. Sign the tarball. Prebuilt installs are not offered the release until its `.sig` is there:
    ```sh

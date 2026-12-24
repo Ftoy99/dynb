@@ -5,6 +5,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 ## [Unreleased]
 
 ### Added
+- Windows 10 and 11, as a first version: a zip with every background, a tray icon, the DynB window and "Start with Windows". It can't install single backgrounds, update itself or run the benchmark yet, and it isn't signed, so Windows may warn before running it.
 - Red Eclipse background: a sun in eclipse behind dark hills, under a painted crimson sky whose brush strokes drift and mirror in a lake.
 - Black Hole background: it pulls a broken planet with a glowing core into its bent, flowing disk; now and then a piece falls in and a jet shoots out.
 - Tide of Battle background: a painted war fleet with burnt, waving banners rows toward a glowing temple; upright screens get their own layout.
