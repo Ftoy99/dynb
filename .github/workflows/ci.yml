@@ -92,7 +92,7 @@ jobs:
 
       - name: Build as for a release
         working-directory: engine
-        run: cargo build --release --locked -p dynb
+        run: cargo build --release --locked --workspace
 
       # KDE needs a graphics device to exist: this one is pretend
       - name: Pretend graphics device

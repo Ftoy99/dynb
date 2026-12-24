@@ -25,8 +25,11 @@ tar -xzf "$f"
 DYNB_PACKAGE=$f python3 -B "$root/engine/tools/test_package.py"  # unpack, use, update to it
 DYNB_BIN=dynb/engine/target/release/dynb "$root/engine/tools/test_systems.py" --fresh
 ssh-keygen -q -Y sign -n dynb-release -f "$key" "$f"
-# installed copies accept only this key
-sed -n 's/^RELEASE_KEYS="\(.*\)"$/dynb-release \1/p' "$root/engine/hyprland/ctl.sh" > keys
+# installed copies accept only the keys in the release they have now
+last=$(gh release view -R "$repo" --json tagName -q .tagName)
+git -C "$root" show "$last:engine/hyprland/ctl.sh" | python3 -c '
+import re, sys
+for key in re.search(r"^RELEASE_KEYS=\"([^\"]*)\"", sys.stdin.read(), re.M)[1].splitlines(): print("dynb-release", key)' > keys
 ssh-keygen -Y verify -f keys -I dynb-release -n dynb-release -s "$f.sig" < "$f"
 gh release upload "$tag" "$f.sig" -R "$repo" --clobber
 gh release edit "$tag" -R "$repo" --draft=false

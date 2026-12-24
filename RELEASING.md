@@ -34,7 +34,7 @@ Nothing is public until every check has passed. A failed check means no release.
 6. `.github/workflows/release.yml` runs on the tag. It checks the tag signature, that CI passed for this commit and that the tag matches the Cargo versions. It builds the Linux and Windows files, starts the packaged Linux programs on every system (each background and the store have to show), and asks the packaged Windows program for its version. Here and again in `publish.sh`, `engine/tools/test_package.py` also unpacks the Linux download, uses it, and updates the last public release to it with that release's own updater, including downloads it has to refuse. Only then it records where the files were built (a GitHub attestation) and makes a draft release, which nobody else can see. The zip is not signed.
 7. Publish: `git checkout vX.Y.Z && engine/tools/publish.sh vX.Y.Z`. It refuses to run with uncommitted changes. It downloads the draft's files, checks that GitHub built them from this tag, tests the Linux one on every system on your PC, signs it, and makes the release public. It stops at the first problem.
 
-A tag with a suffix (`v1.1.0-rc.1`) is published as a prerelease; installed apps ignore it.
+Only tags like `vX.Y.Z` work. There are no prereleases; the rehearsal in step 4 replaces them.
 
 ## How the in-app update check works
 

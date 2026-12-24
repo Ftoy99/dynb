@@ -57,7 +57,9 @@ def test(system, program, logs):
                 tag, "python3", "-m", "unittest", "discover", "-v", "-s", "/dynb/engine/tools", "-p", "test_desktop.py", log=log)
     print(f"{'ok    ' if ok else 'FAILED'}  {system['name']} ({system['desktop'].split()[0]}), {time.monotonic() - start:.0f} s", flush=True)
     if not ok:
-        print("        " + "\n        ".join(log.read_text().splitlines()[-25:]), flush=True)
+        lines = log.read_text().splitlines()
+        why = [line for line in lines[:-25] if line.startswith(("AssertionError", "waited"))]
+        print("        " + "\n        ".join(why + lines[-25:]), flush=True)
     return ok
 
 
@@ -76,6 +78,9 @@ def main(words):
         systems = [s for s in systems if s["desktop"] != "hyprland"]
     logs = pathlib.Path(tempfile.mkdtemp(prefix="dynb-systems-"))
     program = pathlib.Path(os.environ["DYNB_BIN"]).resolve() if "DYNB_BIN" in os.environ else build(logs)
+    for p in (program, program.with_name("dynb-store")):
+        if not p.is_file():
+            sys.exit(f"{p} is missing, build with `cargo build --release --workspace`")
     with ThreadPoolExecutor(AT_ONCE) as pool:
         results = list(pool.map(lambda s: test(s, program, logs), systems))
     print(f"{sum(results)} of {len(results)} systems ok, logs in {logs}")
