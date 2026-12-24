@@ -1,0 +1,59 @@
+name: Windows desktop
+
+# Starts the packaged program as a real wallpaper on GitHub's Windows machines and looks at
+# the screen (engine/tools/test_windows.py). Started by hand only for now.
+# These are Windows Server, not Windows 10 or 11: 2022 is build 20348 (close to Windows 10),
+# 2025 is build 26100 (the same as Windows 11 24H2).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+
+      - name: Build
+        working-directory: engine
+        run: cargo build --release --locked --workspace
+
+      - name: Package
+        run: python packaging/windows/pack.py dev
+
+      # no graphics card here: Mesa draws with the processor, its DLLs lie next to the program
+      - name: Unpack, with Mesa's OpenGL
+        shell: bash
+        env:
+          MESA: 26.3.2
+          MESA_SHA256: 51c13c9c6fa0226d89141ccd6745a1352733fee6ecbcb99699599de64f49cbd7
+        run: |
+          python -m zipfile -e dynb-dev-windows-x86_64.zip unpacked
+          curl -fsSL --retry 3 -o mesa.7z "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA/mesa3d-$MESA-release-mingw.7z"
+          echo "$MESA_SHA256 *mesa.7z" | sha256sum -c -
+          7z e mesa.7z x64/opengl32.dll x64/libgallium_wgl.dll -ounpacked/dynb
+
+      - name: The wallpaper shows on the desktop
+        run: python engine/tools/test_windows.py unpacked/dynb windows-test
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: ${{ matrix.os }}-pictures
+          path: windows-test
+          if-no-files-found: warn
