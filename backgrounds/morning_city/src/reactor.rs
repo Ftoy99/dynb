@@ -1,4 +1,4 @@
-//! Port of common/Reactor.qml: far-off nuclear plant (two cooling towers, dome,
+//! Far-off nuclear plant (two cooling towers, dome,
 //! striped stack), slow lavender steam plume leaning with the wind, red
 //! aviation lights. Static body is cached; steam is a small particle Vec.
 

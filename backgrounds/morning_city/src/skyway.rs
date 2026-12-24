@@ -1,5 +1,4 @@
-//! Plain concrete flyover with two lanes of ordinary cars:
-//! common/Skyway.qml + sim.js createTraffic/stepTraffic.
+//! Plain concrete flyover with two lanes of ordinary cars.
 
 use super::{
     city::{Atlas, BoxCache, Spr},

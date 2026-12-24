@@ -1,6 +1,5 @@
-//! Delivery drones: common/Drones.qml + sim.js createDrones/droneGo/stepDrones.
-//! Fly in from a screen edge to a rooftop (env.roofs), hover, lower a parcel on
-//! a tether, then fly off. Hover cars are OFF in this preset (not ported).
+//! Delivery drones: they fly in from a screen edge to a rooftop (env.roofs), hover, lower a parcel on
+//! a tether, then fly off.
 
 use super::{
     city::{level, Atlas, Spr},

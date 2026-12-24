@@ -119,7 +119,7 @@ dynb &                 # start; `exec-once = dynb` in your Hyprland config start
 
 ### Linux: build from source
 
-You also need a stable Rust toolchain (`cargo`) and `git`.
+You also need a stable Rust toolchain (`cargo`, 1.95 or newer) and `git`.
 
 ```sh
 # 1. Clone the latest release (not main)

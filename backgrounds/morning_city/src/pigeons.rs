@@ -1,5 +1,4 @@
-//! Port of sim.js createPigeons / stepPigeons / stepTreeBird plus the bird
-//! drawing from Promenade.qml. Ground pigeons peck near the bin and flee from
+//! Birds. Ground pigeons peck near the bin and flee from
 //! walkers, birds perch on the railing, small birds land on the tree.
 
 use super::{

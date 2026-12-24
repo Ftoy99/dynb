@@ -1,7 +1,7 @@
-//! Port of common/Rocket.qml: launch from a pad behind the skyline every
+//! Rocket: launch from a pad behind the skyline every
 //! PERIOD seconds: pad glow, 4 s ignition, climb with a gravity turn to the
 //! upper left, flickering flame, stage separation, exhaust trail that drifts
-//! with the wind. QtQuick.Particles become a small Vec stepped in `step`.
+//! with the wind. The particles are a small Vec stepped in `step`.
 
 use femtovg::{Color, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
 

@@ -23,11 +23,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
-            libgl-dev libdbus-1-dev libfontconfig-dev
+            libgl-dev
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+          components: clippy
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -36,6 +37,11 @@ jobs:
       - name: Build
         working-directory: engine
         run: cargo build --locked --workspace
+
+      # warnings are allowed, errors fail
+      - name: Clippy
+        working-directory: engine
+        run: cargo clippy --workspace --locked
 
       - name: Tests
         working-directory: engine
@@ -58,7 +64,6 @@ jobs:
           DYNB_INSTALL_TEST: 1
         run: python3 -m unittest discover -v -s engine/tools -p test_install.py
 
-  # every system in engine/tools/systems.json: does the wallpaper show?
   # known security holes in the libraries we use
   audit:
     runs-on: ubuntu-latest
@@ -70,6 +75,7 @@ jobs:
       - run: cargo install cargo-audit --locked
       - run: cargo audit --file engine/Cargo.lock
 
+  # every system in engine/tools/systems.json: does the wallpaper show?
   systems:
     runs-on: ubuntu-24.04 # as in release.yml
     steps:
@@ -80,7 +86,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
-            libgl-dev libdbus-1-dev libfontconfig-dev
+            libgl-dev
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:

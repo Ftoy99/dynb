@@ -1,4 +1,4 @@
-//! Port of common/Flock.qml + sim.js createFlock/spawnFlock/stepFlock (boids flocks).
+//! Bird flocks (boids).
 
 use super::{
     city::{Atlas, Spr},

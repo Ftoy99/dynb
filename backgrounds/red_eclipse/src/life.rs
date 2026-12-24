@@ -30,6 +30,8 @@ pub struct Grass {
 }
 
 impl Grass {
+    // 6.28 is not TAU here: the longer number would change the picture
+    #[allow(clippy::approx_constant)]
     fn bake(&mut self, c: &mut Cv, env: &Env) {
         let s = env.s;
         let (bw, ch) = ((130.0 * s).ceil(), (120.0 * s).ceil());

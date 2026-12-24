@@ -1,9 +1,8 @@
-//! Port of common/City.qml (+ sim.js createTrain/stepTrain, stepWindows).
+//! The city and its train.
 //! Far skyline + radio tower and the near buildings (office, glass, apartment,
 //! house, art-deco tower, construction site, drone-pad tower) + viaduct are
 //! painted once into a Cache. Per frame: tower beacon, window lights, neon
 //! signs, drone-pad chase lights, crane jib + load, roof steam, train.
-//! Dead QML paths (dome, futA, futB, bridges, holo billboard) are not ported.
 
 use super::util::{hexa, hsla, rgba, rrect, Cv, Rng};
 // sprite helpers live in the engine kit; re-exported for drones, skyway, reactor

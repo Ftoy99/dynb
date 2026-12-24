@@ -1,4 +1,4 @@
-//! Port of common/Person.qml + sim.js createCrowd/newAgent/stepCrowd.
+//! The people on the promenade.
 //! Owned and drawn by promenade.rs (it calls step + draw at the right depth).
 //!
 //! Walkers (suits, trench coats, dresses, hoodies/tees, puffers, students), late

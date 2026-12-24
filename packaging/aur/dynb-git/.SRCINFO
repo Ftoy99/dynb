@@ -12,7 +12,6 @@ pkgbase = dynb-git
 	depends = libxkbcommon
 	depends = libglvnd
 	depends = dbus
-	depends = fontconfig
 	depends = bash
 	depends = python
 	depends = curl

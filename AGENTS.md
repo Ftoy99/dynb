@@ -20,7 +20,7 @@ Run each line; every one must succeed.
 ```sh
 echo "$XDG_SESSION_TYPE"                 # must print: wayland
 hyprctl version                          # Hyprland running (other wlroots compositors: check they support wlr-layer-shell)
-cargo --version && rustc --version       # Rust stable toolchain
+cargo --version && rustc --version       # Rust stable toolchain, 1.95 or newer
 git --version
 curl --version | head -1
 python3 --version                        # ctl.sh uses it to list and update

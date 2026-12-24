@@ -1,4 +1,4 @@
-//! Port of common/Petals.qml: cherry petals (QtQuick.Particles) as an explicit particle Vec.
+//! Cherry petals, as an explicit particle Vec.
 //! Emitter from the tree area only (top-edge emitter removed, user 12-19), Wander + Gravity (wind) + Friction.
 //! Burst of 30 from the tree emitter when env.gust is set.
 

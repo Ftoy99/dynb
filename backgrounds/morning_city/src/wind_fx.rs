@@ -1,5 +1,4 @@
-//! Port of common/Wind.qml: thin white wind streaks (some curl) fading in/out.
-//! The gust front is off in the QML (enableFront: false), so it is not ported.
+//! Wind: thin white wind streaks (some curl) fading in/out.
 
 use super::{
     util::{clamp, hexa, Cv},

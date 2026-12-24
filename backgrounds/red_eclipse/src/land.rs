@@ -44,6 +44,8 @@ const FADE: [f32; 2] = [0.010, 0.016];
 const HILL: [(f32, f32); 3] = [(0.46, SHORE + FADE[0]), (0.56, HEAD + FADE[1]), (0.44, 1.0)];
 const RIM: [(f32, f32); 3] = [(0.50, 0.70), (0.63, 0.79), (0.84, 0.99)];
 /// seed offset of this monitor's hills (same for land and grass)
+// 6.28 is not TAU here: the longer number would change the picture
+#[allow(clippy::approx_constant)]
 pub fn lie() -> f32 {
     Rng::new(977).range(0.0, 6.28)
 }

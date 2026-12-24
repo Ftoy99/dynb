@@ -1,4 +1,4 @@
-//! Port of common/Tree.qml: cherry tree as a branch hierarchy with forward
+//! Cherry tree as a branch hierarchy with forward
 //! kinematics (wind + gust sway, per-branch oscillation), blossom clusters on the
 //! branch ends.
 //!

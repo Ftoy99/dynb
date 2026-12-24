@@ -1,4 +1,3 @@
-//! Port of common/Plane.qml + sim.js createPlane/startPlane/stepPlane.
 //! Airliner with nav lights (red/green + white strobe) and a sunrise-pink
 //! double contrail; pitches to match its climb, contrail follows the sloped path.
 

@@ -38,7 +38,7 @@ def build(logs):
     log = logs / "build.log"
     ok = docker(*(["--pull", "always"] if FRESH else []), "-v", f"{out}:/out", "-v", "dynb-test-cargo:/usr/local/cargo/registry", "-e", "CARGO_TARGET_DIR=/out", "-w", "/dynb/engine", BUILD, "sh", "-ec",
                 f"trap 'chown -R {os.getuid()}:{os.getgid()} /out' EXIT; "
-                "apt-get update -q; apt-get install -qy --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libgl-dev libdbus-1-dev libfontconfig-dev;"
+                "apt-get update -q; apt-get install -qy --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libgl-dev;"
                 "cargo build --release --locked --workspace", log=log)
     if not ok:
         sys.exit(f"build failed:\n{log.read_text()[-3000:]}")

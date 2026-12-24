@@ -1,4 +1,4 @@
-//! Port of common/Sky.qml: dawn gradient + breathing sun glow.
+//! Sky: dawn gradient + breathing sun glow.
 //! Alien-world variant (user 12-19): deeper violet zenith, magenta/rose horizon,
 //! a violet sun; blue + pink kept recognisable.
 //! Drawn as the frame's backdrop: one full-screen shader pass, no cached textures.

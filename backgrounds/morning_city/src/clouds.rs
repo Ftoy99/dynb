@@ -1,4 +1,4 @@
-//! Sunrise cloud banks (redesign of common/CloudLayer.qml). Each layer holds a
+//! Sunrise cloud banks. Each layer holds a
 //! few wide, soft, horizontally stretched banks. Every bank is painted once
 //! (half resolution) into its own image from many overlapping soft elliptical
 //! puffs: pale lavender/white tops, warm pink sunrise-lit undersides, a few long

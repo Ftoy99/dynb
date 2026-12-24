@@ -7,7 +7,7 @@ pkgdesc="DynB: Dynamic Backgrounds, animated live wallpapers for Hyprland and ot
 arch=('x86_64' 'aarch64')
 url="https://github.com/Ftoy99/dynb"
 license=('MIT')
-depends=('wayland' 'libxkbcommon' 'libglvnd' 'dbus' 'fontconfig' 'bash' 'python' 'curl')
+depends=('wayland' 'libxkbcommon' 'libglvnd' 'dbus' 'bash' 'python' 'curl')
 makedepends=('cargo' 'git')
 optdepends=('wl-clipboard: copy benchmark results'
             'libnotify: desktop notifications'

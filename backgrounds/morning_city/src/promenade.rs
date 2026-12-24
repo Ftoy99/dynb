@@ -1,9 +1,8 @@
-//! Port of common/Promenade.qml + common/Lamp.qml + sim.js createFlicker/stepFlicker.
 //! Foreground promenade: tiled walkway, railing, overflowing bin, white flag on
 //! the railing, 3 flickering street lamps with light cones and pools, the vending
 //! machine (display flicker), and the owned tree / pigeons / people.
 //!
-//! Layers (same depth order as the QML items):
+//! Layers, back to front:
 //!   fg sprite (walkway, tiles, railing, bin, litter, flag pole)
 //!   tree -> flag -> lamp cones + pools -> post sprites (posts, collars, bases)
 //!   -> halos + lanterns + moths (live) -> pigeons -> vend spill -> vend + display

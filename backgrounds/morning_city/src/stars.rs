@@ -1,4 +1,4 @@
-//! Port of common/Stars.qml: static star field (cached) plus stepped twinkles.
+//! Static star field (cached) plus stepped twinkles.
 //! The cache also holds the galaxy band (`cosmos`); the big planet and its moons are
 //! baked sprites blitted after the twinkles; a rare shooting star is drawn live.
 

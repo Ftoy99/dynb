@@ -1,4 +1,3 @@
-//! Port of common/SatMesh.qml + sim.js createSatMesh/meshDist/meshRelink/meshPath/stepSatMesh.
 //! Satellite constellation along the top edge: faint laser mesh between nearest
 //! neighbours (with link hysteresis), pink/cyan messages routed hop by hop (BFS)
 //! with node flashes, and now and then an uplink beam from the radio tower.
