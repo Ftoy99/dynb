@@ -1,5 +1,5 @@
 """Keeps the repo clean: CI fails on files that do not belong in it, or that are too big."""
-import json, pathlib, re, struct, subprocess, unittest
+import importlib.util, json, pathlib, re, struct, subprocess, tempfile, unittest, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ALLOWED = [re.compile(p) for p in (
@@ -11,7 +11,7 @@ ALLOWED = [re.compile(p) for p in (
     r"engine/(build\.rs|Cargo\.(toml|lock))", r"engine/src/(\w+/)*\w+\.rs", r"engine/store/(Cargo\.toml|src/\w+\.rs)",
     r"engine/hyprland/\w+\.sh", r"engine/tools/\w+\.py",
     r"engine/template/(manifest\.json|preview\.png|src/mod\.rs|assets/\.keep)",
-    r"packaging/aur/[\w-]+/(PKGBUILD|\.SRCINFO)",
+    r"packaging/aur/[\w-]+/(PKGBUILD|\.SRCINFO)", r"packaging/windows/\w+\.py",
 )]
 
 
@@ -80,6 +80,19 @@ class Repo(unittest.TestCase):
         data = json.loads((ROOT / "backgrounds/index.json").read_text())
         items = data if isinstance(data, list) else data["backgrounds"]
         self.assertEqual(dirs - {b["id"] for b in items}, set(), "run ctl.sh index")
+
+    def test_windows_zip_has_every_background(self):
+        spec = importlib.util.spec_from_file_location("pack", ROOT / "packaging/windows/pack.py")
+        pack = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pack)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            for exe in ("dynb.exe", "dynb-store.exe"):
+                (tmp / exe).write_bytes(b"MZ")
+            names = set(zipfile.ZipFile(pack.pack("v0.0.0", tmp, tmp)).namelist())
+        ids = {f.split("/")[1] for f in self.files if re.fullmatch(r"backgrounds/\w+/src/mod\.rs", f)}
+        want = {f"dynb/backgrounds/{i}/preview.png" for i in ids} | {"dynb/dynb.exe", "dynb/dynb-store.exe", "dynb/backgrounds/index.json"}
+        self.assertEqual(want - names, set())
 
 
 if __name__ == "__main__":
