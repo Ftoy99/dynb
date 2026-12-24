@@ -483,12 +483,13 @@ enum Desktop {
     X11(Box<x11::X>),
 }
 
-/// A Wayland desktop with layer-shell, with its windows made; None to use X11 instead.
-fn wayland(cfg: &Config) -> Option<(Desktop, App)> {
-    let conn = Connection::connect_to_env().ok()?;
-    let (globals, mut queue) = registry_queue_init::<App>(&conn).ok()?;
+/// A Wayland desktop with layer-shell, with its windows made. Err(None): there is a
+/// compositor, without layer-shell. Err(Some): no compositor could be reached.
+fn wayland(cfg: &Config) -> Result<(Desktop, App), Option<String>> {
+    let conn = Connection::connect_to_env().map_err(|e| Some(e.to_string()))?;
+    let (globals, mut queue) = registry_queue_init::<App>(&conn).map_err(|e| Some(e.to_string()))?;
     let qh = queue.handle();
-    let layer_shell = LayerShell::bind(&globals, &qh).ok()?;
+    let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| None)?;
     let wl = Wl {
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
@@ -508,27 +509,46 @@ fn wayland(cfg: &Config) -> Option<(Desktop, App)> {
         let shell = XdgShell::bind(&globals, &qh).expect("xdg shell");
         app.add_window(&qh, &shell);
     }
-    Some((Desktop::Wayland(conn, queue), app))
+    Ok((Desktop::Wayland(conn, queue), app))
 }
 
-fn x11(cfg: &Config) -> Option<(Desktop, App)> {
-    let x = x11::X::open()?;
-    log::write("drawing through X11: no wlr-layer-shell here");
+/// X11 for a compositor without layer-shell (GNOME), or in a session that is not Wayland.
+/// A Wayland session whose compositor cannot be reached is an error: an XWayland window
+/// would not be a wallpaper there, and would still take over from the one that works.
+fn x11(cfg: &Config, no_wayland: Option<String>) -> Result<(Desktop, App), String> {
+    let x = x11::X::open();
+    let why = match no_wayland {
+        None => "no wlr-layer-shell here".to_string(),
+        Some(e) => {
+            let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+            // the session type may be unset (startx, ssh): the X server itself tells
+            if session == "wayland" || x.as_ref().is_some_and(|x| x.is_xwayland()) {
+                return Err(format!("cannot reach the Wayland compositor ({e}); is WAYLAND_DISPLAY set?"));
+            }
+            "no Wayland session".to_string()
+        }
+    };
+    let x = x.ok_or_else(|| format!("{why}, no X server"))?;
+    log::write(&format!("drawing through X11: {why}"));
     let mut app = App::new(cfg.clone(), init_gl(x.native_display(), 0), None);
     if cfg.window {
         x.add_window(&mut app);
     } else {
         x.sync_monitors(&mut app);
     }
-    Some((Desktop::X11(Box::new(x)), app))
+    Ok((Desktop::X11(Box::new(x)), app))
 }
 
 /// The wallpaper (or `--window`): runs until quit.
 pub fn run(cfg: Config, start: Instant) {
-    let Some((mut desktop, mut app)) = wayland(&cfg).or_else(|| x11(&cfg)) else {
-        log::write("stopped: no desktop to draw on (no wlr-layer-shell, no X server)");
-        eprintln!("dynb: no desktop to draw on. It needs a Wayland desktop with wlr-layer-shell (Hyprland, KDE Plasma, Sway, labwc, Wayfire, river, niri, COSMIC) or X11 / XWayland (GNOME, Cinnamon, XFCE).");
-        std::process::exit(1);
+    // exiting here is before the take-over below: a wallpaper that runs stays
+    let (mut desktop, mut app) = match wayland(&cfg).or_else(|e| x11(&cfg, e)) {
+        Ok(found) => found,
+        Err(why) => {
+            log::write(&format!("stopped: no desktop to draw on: {why}"));
+            eprintln!("dynb: no desktop to draw on: {why}. It needs a Wayland desktop with wlr-layer-shell (Hyprland, KDE Plasma, Sway, labwc, Wayfire, river, niri, COSMIC) or X11 / XWayland (GNOME, Cinnamon, XFCE).");
+            std::process::exit(1);
+        }
     };
 
     let sh = Arc::new(Shared {

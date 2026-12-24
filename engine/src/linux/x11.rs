@@ -60,6 +60,11 @@ impl X {
         }
     }
 
+    pub fn is_xwayland(&self) -> bool {
+        let (mut op, mut event, mut error) = (0, 0, 0);
+        unsafe { (self.xl.XQueryExtension)(self.dpy, c"XWAYLAND".as_ptr(), &mut op, &mut event, &mut error) != 0 }
+    }
+
     pub fn native_display(&self) -> egl::NativeDisplayType {
         self.dpy as egl::NativeDisplayType
     }
