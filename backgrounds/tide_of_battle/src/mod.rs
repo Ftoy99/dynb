@@ -48,6 +48,8 @@ struct Gpu {
     marks: Tex,
     back: Tex,
     shore: Tex,
+    /// quads over the parts of `shore` that let nothing through (see `opaque`)
+    hidden: Vec<f32>,
     flags: Tex,
     /// what the fire did to each banner, and where in the picture
     burnt: Tex,
@@ -410,6 +412,13 @@ fn build(g: &Context, w: i32, h: i32, fit: Fit, fleet: &[fleet::Boat]) -> Option
             g.disable(glow::BLEND);
         })?;
         g.delete_texture(temple.id);
+        let mut px = vec![0u8; (shore.w * shore.h * 4) as usize];
+        shore.paint(g, || g.read_pixels(0, 0, shore.w, shore.h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px))))?;
+        let mut hidden = Quads::new();
+        for r in opaque(&px, shore.w as usize, shore.h as usize, h as f32 * 0.62) {
+            hidden.picture(r, 0.0, 0.0);
+        }
+        let hidden = hidden.list;
 
         let flags = Tex::blank(g, 1536, 1920, glow::CLAMP_TO_EDGE, true)?;
         paint(&flags, (3.2, 4.0), None, flags_job)?;
@@ -432,8 +441,32 @@ fn build(g: &Context, w: i32, h: i32, fit: Fit, fleet: &[fleet::Boat]) -> Option
         for p in [noise_p, under_p, shore_p, flag_p, wreck_p, burnt_p] {
             g.delete_program(p.p);
         }
-        Some(Gpu { stroke, cloth, sprite, screen, empty, live, parts, noise, marks, back, shore, flags, burnt, spots, ships, wreck })
+        Some(Gpu { stroke, cloth, sprite, screen, empty, live, parts, noise, marks, back, shore, hidden, flags, burnt, spots, ships, wreck })
     }
+}
+
+/// side of the blocks of `opaque`, px
+const BLOCK: usize = 16;
+/// The parts of a `w` x `th` picture, drawn over the top `sh` px of a `w` px wide screen, that
+/// are fully opaque: rows of whole blocks as rects in px, y down. Two texels of margin, as
+/// the picture is stretched by up to a pixel.
+fn opaque(px: &[u8], w: usize, th: usize, sh: f32) -> Vec<[f32; 4]> {
+    let texel = |y: usize| (y as f32 * th as f32 / sh) as usize;
+    let full = |x: usize, y: usize| {
+        let (x1, y1) = ((x + BLOCK + 2).min(w), texel(y + BLOCK) + 3);
+        y1 <= th && (texel(y).saturating_sub(2)..y1).all(|j| (x.saturating_sub(2)..x1).all(|i| px[(j * w + i) * 4 + 3] == 255))
+    };
+    let mut out: Vec<[f32; 4]> = vec![];
+    for y in (0..).step_by(BLOCK).take_while(|&y| (y + BLOCK) as f32 <= sh) {
+        for x in (0..w / BLOCK).map(|i| i * BLOCK).filter(|&x| full(x, y)) {
+            let (x0, y0, x1, y1) = (x as f32, y as f32, (x + BLOCK) as f32, (y + BLOCK) as f32);
+            match out.last_mut() {
+                Some(r) if r[1] == y0 && r[2] == x0 => r[2] = x1,
+                _ => out.push([x0, y0, x1, y1]),
+            }
+        }
+    }
+    out
 }
 
 /// of a ship's picture, fraction of its height
@@ -647,15 +680,32 @@ impl Sea {
             }
             g.active_texture(glow::TEXTURE1);
             g.bind_vertex_array(Some(gpu.empty));
+            let (s, b, c) = (&gpu.stroke, &gpu.sprite, &gpu.cloth);
+            // the still shore hides the lower sky: mark those pixels in the stencil, so that
+            // neither the sea picture nor the sky strokes are worked out there
+            g.stencil_mask(0xff);
+            g.clear_stencil(0);
+            g.clear(glow::STENCIL_BUFFER_BIT);
+            g.enable(glow::STENCIL_TEST);
+            g.stencil_func(glow::ALWAYS, 1, 0xff);
+            g.stencil_op(glow::KEEP, glow::KEEP, glow::REPLACE);
+            g.color_mask(false, false, false, false);
+            g.use_program(Some(b.p));
+            b.f(g, "res", &[w, h]);
+            for part in gpu.hidden.chunks(64 * 12) {
+                b.list(g, "q", part);
+                g.draw_arrays(glow::TRIANGLES, 0, part.len() as i32 / 2);
+            }
+            g.color_mask(true, true, true, true);
+            g.stencil_func(glow::EQUAL, 0, 0xff);
+            g.stencil_op(glow::KEEP, glow::KEEP, glow::KEEP);
             g.use_program(Some(gpu.screen.p));
             gpu.screen.f(g, "res", &[w, h]);
             g.draw_arrays(glow::TRIANGLES, 0, 3);
 
             g.enable(glow::BLEND);
             g.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
-            let (s, b, c) = (&gpu.stroke, &gpu.sprite, &gpu.cloth);
             g.use_program(Some(b.p));
-            b.f(g, "res", &[w, h]);
             b.f(g, "t", &[t]);
             b.list(g, "q", &quads.list);
             g.use_program(Some(c.p));
@@ -676,6 +726,12 @@ impl Sea {
                         g.bind_vertex_array(Some(gpu.live.vao));
                         g.draw_arrays(glow::TRIANGLE_STRIP, from, to - from);
                         g.bind_vertex_array(Some(gpu.empty));
+                        // the sky strokes come first; all later things may cover the shore.
+                        // The stencil goes back to zero, as the engine's own drawing expects it
+                        g.disable(glow::STENCIL_TEST);
+                        if from == 0 {
+                            g.clear(glow::STENCIL_BUFFER_BIT);
+                        }
                     }
                     Run::Quads(tex, from, to) => {
                         g.use_program(Some(b.p));
@@ -724,4 +780,18 @@ pub fn world(cfg: &Config, w: f32, h: f32) -> World {
     let sea = Sea { gpu: None, failed: false, size: (0, 0), all: fleet::fleet(), fleet: vec![] };
     let parts: Parts = vec![("sea", Box::new(sea))];
     World::new(cfg, w, h, parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a picture of 64 x 64, opaque below row 20 but for one hole
+    #[test]
+    fn only_blocks_without_a_gap_count() {
+        let mut px = vec![0u8; 64 * 64 * 4];
+        px.chunks_mut(4).skip(20 * 64).for_each(|p| p[3] = 255);
+        px[(40 * 64 + 20) * 4 + 3] = 254;
+        assert_eq!(opaque(&px, 64, 64, 64.0), [[0.0, 32.0, 16.0, 48.0], [32.0, 32.0, 64.0, 48.0]]);
+    }
 }
