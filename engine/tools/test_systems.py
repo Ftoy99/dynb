@@ -11,8 +11,8 @@ To add a system, add an entry to systems.json: a name, a Docker image, the deskt
 command that installs what is needed. Each system starts DynB in that desktop, without a
 screen or graphics card, and checks that every background shows on the screen, one after
 another (test_desktop.py). The program is built once, on an old system, so it runs on all of
-them; DYNB_BIN=path tests a ready one instead. The first run downloads the images. KDE and
-Hyprland need a graphics device to exist (/dev/dri), even a pretend one.
+them; DYNB_BIN=path tests a ready one instead. The first run downloads the images. KDE needs
+a graphics device to exist (/dev/dri), even a pretend one; Hyprland needs a real one.
 """
 import json, os, pathlib, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
@@ -71,6 +71,9 @@ def main(words):
         sys.exit("no such system, see --list")
     if any(s["desktop"] in ("kwin", "hyprland") for s in systems) and not os.path.exists("/dev/dri"):
         sys.exit("KDE needs a graphics device in /dev/dri; `sudo modprobe vgem` makes a pretend one")
+    if os.environ.get("GITHUB_ACTIONS"):  # Hyprland needs a real graphics device, GitHub has none
+        print("".join(f"skipped {s['name']}: no graphics device\n" for s in systems if s["desktop"] == "hyprland"), end="")
+        systems = [s for s in systems if s["desktop"] != "hyprland"]
     logs = pathlib.Path(tempfile.mkdtemp(prefix="dynb-systems-"))
     program = pathlib.Path(os.environ["DYNB_BIN"]).resolve() if "DYNB_BIN" in os.environ else build(logs)
     with ThreadPoolExecutor(AT_ONCE) as pool:

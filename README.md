@@ -49,7 +49,7 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 | **Other Wayland desktops with `wlr-layer-shell`** (niri, COSMIC) | Should work, not tested |
 | **GNOME, X11 desktops** (Cinnamon, XFCE) | Not yet |
 
-"Tested automatically" means that every change starts DynB there and checks that each background shows on the screen, without a graphics card. Run it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
+"Tested automatically" means that DynB is started there and each background has to show on the screen. This runs on every change (Hyprland: before a release, on a PC with a graphics card). Run it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
 
 ## Backgrounds
 

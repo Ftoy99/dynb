@@ -102,7 +102,7 @@ class Desktop(unittest.TestCase):
         seen = json.loads(line[5:])
         print(seen, file=sys.stderr)
         self.assertLess(seen.pop("empty"), 100, "the empty desktop should be plain, or this test proves nothing")
-        self.assertEqual([n for n, c in seen.items() if c < 500], [], f"backgrounds that do not show{logs}")
+        self.assertEqual([n for n, c in seen.items() if c < 500], [], f"backgrounds that do not show{logs}\ncolours: {seen}")
 
 
 if __name__ == "__main__":
