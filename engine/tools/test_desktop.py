@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DESKTOP = os.environ.get("DYNB_DESKTOP_TEST", "")
 BIN = pathlib.Path(os.environ.get("DYNB_BIN", ROOT / "engine/target/release/dynb")).resolve()
 KWIN = ["kwin_wayland", "--virtual", "--width", "1280", "--height", "720", "--no-lockscreen", "--socket", "wl-test"]
+PICTURE = 500  # colours: an empty desktop has a few, every background more than 1000
 PLAIN = "hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true } })\n"
 
 
@@ -70,8 +71,11 @@ def inside(tmp):
         wait(f"{name} to draw", lambda: dynb.poll() is not None or (usage.exists() and "\nfps " in usage.read_text()))
         if old and dynb.poll() is None:
             old.wait(10)  # the new one takes over and stops it
-        time.sleep(1)
-        seen[name] = colours() if dynb.poll() is None else 0
+        for _ in range(8):  # a slow computer needs a moment longer
+            time.sleep(1)
+            seen[name] = colours() if dynb.poll() is None else 0
+            if seen[name] >= PICTURE:
+                break
         old = dynb
     if dynb.poll() is None:
         dynb.send_signal(signal.SIGTERM)
@@ -102,7 +106,7 @@ class Desktop(unittest.TestCase):
         seen = json.loads(line[5:])
         print(seen, file=sys.stderr)
         self.assertLess(seen.pop("empty"), 100, "the empty desktop should be plain, or this test proves nothing")
-        self.assertEqual([n for n, c in seen.items() if c < 500], [], f"backgrounds that do not show{logs}\ncolours: {seen}")
+        self.assertEqual([n for n, c in seen.items() if c < PICTURE], [], f"backgrounds that do not show{logs}\ncolours: {seen}")
 
 
 if __name__ == "__main__":
