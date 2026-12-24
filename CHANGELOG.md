@@ -18,6 +18,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ### Fixed
 - The ready-made Linux build did not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. It now needs 2.39. Building from source was not affected.
+- Morning City could show broken lines on people, bicycles and other drawings (gaps in a bicycle frame or wheel, a missing coat edge), depending on what was in the graphics memory: the paint buffers are now cleared before use.
 - A check for updates while offline no longer hides a known update or waits 6 hours; it tries again after about 15 minutes.
 - A source install whose build failed during an update now still offers that update and builds it, instead of saying it is up to date. Automatic updates leave a failed build alone for a week; the update button and `ctl.sh` try again at once.
 - A release is only skipped by automatic updates when the release itself is wrong, not when this computer could not check or run it.

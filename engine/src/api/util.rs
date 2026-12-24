@@ -114,8 +114,26 @@ pub fn paint_into(c: &mut Cv, id: ImageId, paint: impl FnOnce(&mut Cv)) {
         target
     });
     c.set_render_target(RenderTarget::Image(target));
+    if known.is_none() {
+        clear_stencil(c, target);
+    }
     paint(c);
     c.set_render_target(RenderTarget::Screen);
+}
+/// A new target's stencil holds whatever was in that memory, and femtovg clears it only with
+/// the colour: strokes and fills lost bits. An invisible fill of the whole image zeroes it.
+fn clear_stencil(c: &mut Cv, target: ImageId) {
+    let (w, h) = c.image_size(target).expect("paint target");
+    let (w, h) = (w as f32, h as f32);
+    let mut p = Path::new();
+    // two pieces: not convex, so femtovg goes through the stencil and leaves it zeroed
+    p.rect(0.0, 0.0, w, h / 2.0);
+    p.rect(0.0, h / 2.0, w, h / 2.0);
+    c.save();
+    c.reset_transform();
+    c.reset_scissor();
+    c.fill_path(&p, &Paint::color(Color::rgbaf(0.0, 0.0, 0.0, 0.0)).with_anti_alias(false));
+    c.restore();
 }
 /// Frame drawn: drop the handles of `paint_into` (femtovg does it at the next flush).
 pub(super) fn drop_targets(c: &mut Cv) {
