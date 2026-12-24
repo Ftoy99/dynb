@@ -58,6 +58,9 @@ class Ctl(unittest.TestCase):
     def update_file(self):
         return dict(line.split("=", 1) for line in (self.cache / "update").read_text().splitlines())
 
+    def held(self):
+        return (self.cache / "refused").read_text().splitlines()[0]
+
     def key(self, name):
         key = self.tmp / name
         run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
@@ -112,7 +115,7 @@ class Ctl(unittest.TestCase):
         u = self.update_file()
         self.assertEqual((u["ahead"], u["latest"]), ("1", "v1.0.0"), u["result"])
         # the tray leaves it to the button
-        self.assertEqual((self.cache / "refused").read_text(), "v1.0.0\n")
+        self.assertEqual(self.held(), "v1.0.0")
         (self.tmp / "works").touch()
         self.ctl("update")
         self.ctl("check")
@@ -150,11 +153,11 @@ class Ctl(unittest.TestCase):
         run("ssh-keygen", "-q", "-Y", "sign", "-n", "dynb-release", "-f", key, tar)
         self.assertIn("does not run", self.ctl("update", ok=False).stderr)
         # this PC's fault, maybe: the tray leaves it alone for a week only
-        self.assertEqual((self.cache / "refused").read_text(), "v2.0.0\n")
+        self.assertEqual(self.held(), "v2.0.0")
         self.ctl("check")
         self.assertTrue((self.cache / "refused").exists(), "forgotten at once")
         old = time.time() - 8 * 86400
-        os.utime(self.cache / "refused.week", (old, old))
+        os.utime(self.cache / "refused", (old, old))
         self.ctl("check")
         self.assertFalse((self.cache / "refused").exists(), "not forgotten after a week")
         # an ssh-keygen too old to verify
@@ -226,7 +229,7 @@ class Ctl(unittest.TestCase):
         tar.write_text("not the release")
         run("ssh-keygen", "-q", "-Y", "sign", "-n", "dynb-release", "-f", self.key("other"), tar)
         self.assertIn("not signed", self.ctl("update", ok=False).stderr)
-        self.assertEqual((self.cache / "refused").read_text(), "v2.0.0\n")
+        self.assertEqual(self.held(), "v2.0.0")
 
 
 @unittest.skipIf(sys.platform != "linux", "ctl.sh is Linux only")
@@ -511,17 +514,18 @@ printf '#!/bin/sh\\necho "dynb built"\\n' > "$CARGO_TARGET_DIR/release/dynb"; ch
         self.package("v1.0.0", self.tmp / "key", version="0.9.0")
         self.ctl("build")
         self.assertEqual(list((self.cache / "download").glob("*")), [])
-        # not fetched again for every build on this PC ...
+        # not fetched again by itself on this PC ...
         self.calls("curl")
-        self.ctl("build")
+        self.bin.unlink()
+        self.assertIn("is not v1.0.0", self.ctl("build", "--if-stale").stdout)
         self.assertEqual(self.calls("curl"), [])
         # ... but a week later the re-uploaded one arrives
         self.package("v1.0.0", self.tmp / "key")
         old = time.time() - 8 * 86400
-        for mark in self.cache.glob("unfit*"):
-            os.utime(mark, (old, old))
+        os.utime(self.cache / "refused", (old, old))
         self.calls("cargo")
-        self.ctl("build")
+        self.bin.unlink()
+        self.ctl("build", "--if-stale")
         self.assertFetched()
 
     def test_a_reuploaded_download_updates(self):
@@ -531,7 +535,7 @@ printf '#!/bin/sh\\necho "dynb built"\\n' > "$CARGO_TARGET_DIR/release/dynb"; ch
         self.package("v2.0.0", key, inside="v1.9.0")
         self.assertNotEqual(self.ctl("update", ok=False).returncode, 0)
         # automatic mode waits a week
-        self.assertTrue((self.cache / "refused.week").exists())
+        self.assertTrue((self.cache / "refused").exists())
         self.package("v2.0.0", key)
         self.ctl("update")
         self.assertEqual((self.repo / "VERSION").read_text(), "v2.0.0\n")
@@ -543,6 +547,62 @@ printf '#!/bin/sh\\necho "dynb built"\\n' > "$CARGO_TARGET_DIR/release/dynb"; ch
         self.stub("curl", f'''case "$*" in */releases/latest) while [ "$1" != -o ]; do shift; done; echo '{{"tag_name": "v1.0.0"}}' > "$2"; printf 200 ;; *) exit 28 ;; esac''')
         self.assertNotEqual(self.ctl("update", ok=False).returncode, 0)
         self.assertFalse((self.cache / "refused").exists())
+
+    def test_by_hand_always_tries_again(self):
+        """no Rust, and the download lacks a library here until the user installs it"""
+        self.release()
+        self.package("v1.0.0", self.tmp / "key", extra=f'[ -f "{self.tmp}/library" ] || exit 127\n')
+        self.stub("cargo", "exit 127")
+        self.offer("v1.0.0")
+        for how in (["build"], ["update"]):
+            with self.subTest(how):
+                (self.tmp / "library").unlink(missing_ok=True)
+                shutil.rmtree(self.tmp / "target", ignore_errors=True)
+                self.assertNotEqual(self.ctl("build", "--start", ok=False).returncode, 0)
+                self.calls("curl")
+                # by itself: not again this week
+                self.assertIn("does not run", self.ctl("build", "--start", ok=False).stdout)
+                self.ctl("update", "auto", ok=False)
+                self.assertEqual([c for c in self.calls("curl") if "download" in c], [])
+                (self.tmp / "library").touch()
+                self.ctl(*how)
+                self.assertTrue(self.bin.exists(), "not tried by hand")
+
+    def test_stray_files_do_not_make_it_compile(self):
+        self.release()
+        (self.repo / ".git/info/exclude").write_text(".DS_Store\n*.swp\n__pycache__/\n*.png\n")
+        for f in (".DS_Store", "backgrounds/opal/.DS_Store", "backgrounds/opal/src/.mod.rs.swp", "backgrounds/opal/__pycache__/x.pyc",
+                  "backgrounds/opal/render.png", "backgrounds/opal/preview.png", "backgrounds/notes.txt", "engine/src/.main.rs.swp",
+                  "engine/hyprland/mine.sh"):
+            (self.repo / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / f).write_text("x")
+        self.ctl("build")
+        self.assertFetched()
+
+    def test_it_says_why_it_compiles(self):
+        def edit():
+            (self.repo / "backgrounds/opal/src/mod.rs").write_text("// mine\n")
+
+        for why, change in (("backgrounds/opal/src/mod.rs", edit), ("COMPILE=always", lambda: self.settings("COMPILE=always\n")),
+                            ("CHANNEL=main", lambda: self.settings("CHANNEL=main\n")),
+                            ("no signed download", lambda: pathlib.Path(f"{self.tar}.sig").unlink())):
+            with self.subTest(why):
+                self.tearDown()
+                self.setUp()
+                self.release()
+                change()
+                lines = [x for x in self.ctl("build").stdout.splitlines() if x.startswith("no ready program: ")]
+                self.assertEqual(len(lines), 1, lines)
+                self.assertIn(why, lines[0])
+
+    def test_a_server_error_is_not_a_missing_download(self):
+        self.release()
+        for code in ("500", "429"):
+            with self.subTest(code):
+                self.stub("curl", f"printf {code}; exit 22")
+                shutil.rmtree(self.tmp / "target", ignore_errors=True)
+                self.assertIn("not reached", self.ctl("build").stdout)
+                self.assertFalse((self.cache / "refused").exists())
 
 
 if __name__ == "__main__":

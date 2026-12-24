@@ -28,6 +28,7 @@ case "$DYNB_SANDBOX:$1" in
   *) echo "'$1' is off in a sandbox" >&2; exit 1 ;;
 esac
 DEFAULT_BG=koi_pond
+auto= # set when nobody asked: login, --if-stale, the tray's automatic update
 mkdir -p "$(dirname "$conf")"
 [ -f "$conf" ] || printf 'PRESET=%s\nFPS=30\nSPEED=1\nPRESETS=%s\nUPDATE=engine\n' $DEFAULT_BG $DEFAULT_BG > "$conf"
 . "$conf"
@@ -64,26 +65,42 @@ toggle_pause() { pkill -USR1 -x dynb; }
 # ---- build ----
 # the release programs put here for the commit now checked out, nothing changed since
 ready_mark() { echo "$(git -C "$repo" rev-parse HEAD 2>/dev/null) $(stat -c '%i.%s.%Y' "$bin" 2>/dev/null)"; }
-# (ls-files without exclude rules: .git/info/exclude or a global one must not hide a local file)
-clean() {
-  [ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- engine backgrounds 2>/dev/null)" ] &&
-    [ -z "$(git -C "$repo" ls-files --others -- backgrounds engine/src engine/store engine/.cargo engine/build.rs engine/Cargo.toml engine/Cargo.lock 2>/dev/null)" ]
+# what cargo and build.rs read: the files that can end up in the program
+SOURCES=(engine/build.rs engine/Cargo.toml engine/Cargo.lock engine/store/Cargo.toml engine/.cargo
+  ':(glob)engine/src/**/*.rs' ':(glob)engine/store/src/**/*.rs' ':(glob)backgrounds/*/manifest.json'
+  ':(glob)backgrounds/*/src/**/*.rs' ':(glob)backgrounds/*/src/**/*.glsl' ':(glob)backgrounds/*/src/**/*.frag'
+  ':(glob)backgrounds/*/src/**/*.vert' ':(glob)backgrounds/*/assets/**/*.png')
+# the first of them that is not the release's. ls-files without exclude rules:
+# .git/info/exclude or a global one must not hide a local file
+changed() {
+  { git -C "$repo" status --porcelain --untracked-files=no -- "${SOURCES[@]}" | cut -c4-
+    git -C "$repo" ls-files --others -- "${SOURCES[@]}"; } 2>/dev/null | head -1
 }
+clean() { [ -z "$(changed)" ]; }
 # they have every background built in: a newly checked out one needs nothing
 is_ready() { [ -f "$bin.ready" ] && [ "$(cat "$bin.ready")" = "$(ready_mark)" ] && clean; }
-# the release tag whose programs are the same as what would be built here; fails: build
+# sets tag: the release HEAD is at, when its programs are what would be built here.
+# Fails: build; why says what is in the way when HEAD is at a release.
 ready_tag() {
-  local tag
-  [ "$CHANNEL" != main ] && [ "$COMPILE" != always ] && [ -z "$DYNB_SANDBOX" ] || return 1
+  local file
+  why=
+  [ -z "$DYNB_SANDBOX" ] || return 1
   tag=$(git -C "$repo" describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null) || return 1
-  [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] && clean || return 1
-  [ "$(verify_tag "$tag" 2>/dev/null)" = "$(git -C "$repo" rev-parse HEAD)" ] && echo "$tag"
+  [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || return 1
+  file=$(changed)
+  if [ "$CHANNEL" = main ]; then why="CHANNEL=main"
+  elif [ "$COMPILE" = always ]; then why="COMPILE=always"
+  elif [ -n "$file" ]; then why="$file is not the release's"
+  elif [ "$(verify_tag "$tag" 2>/dev/null)" != "$(git -C "$repo" rev-parse HEAD)" ]; then why="the tag $tag is not signed with the DynB release key"
+  else return 0; fi
+  return 1
 }
 # Put the release's programs in place of a build. 1: build, 4: GitHub not reached.
 fetch_ready() (
-  tag=$(ready_tag) || exit 1
-  # found wrong or not starting here: look again in a week
-  [ -z "$(find "$cache/unfit-$tag" -mtime -7 2>/dev/null)" ] || exit 1
+  ready_tag || { [ -n "$why" ] && echo "no ready program: $why"; exit 1; }
+  if [ -n "$auto" ] && held "$tag"; then
+    echo "no ready program: $(sed -n 2p "$cache/refused") (found before; ctl.sh build tries again)"; exit 1
+  fi
   mkdir -p "$target/release" || exit 1
   # left by a cut one
   find "$target/release" -maxdepth 1 -name '.ready.*' -mmin +60 -exec rm -rf {} + 2>/dev/null
@@ -92,8 +109,8 @@ fetch_ready() (
   get_release "$tag" "$tmp"
   case $? in
     0) ;;
-    2) touch "$cache/unfit-$tag"; note "$why, so DynB is built from source instead"; exit 1 ;;
-    3) touch "$cache/unfit-$tag"; echo "no ready program: $why"; exit 1 ;;
+    2) hold "$tag" "$why"; note "no ready program: $why, so DynB is built from source"; exit 1 ;;
+    3) hold "$tag" "$why"; echo "no ready program: $why"; exit 1 ;;
     4) echo "no ready program: $why"; exit 4 ;;
     *) echo "no ready program: $why"; exit 1 ;;
   esac
@@ -338,17 +355,16 @@ write_update() { printf 'checked=%s\nahead=%s\nlatest=%s\nresult=%s\n' "$(date +
 last_check() { sed -n "s/^$1=//p" "$cache/update" 2>/dev/null; }
 # a failed check keeps what the last one found; the tray tries again in 15 minutes
 check_failed() { write_update "$(last_check ahead)" "$(last_check latest)" "check failed (offline?)"; echo "check failed (offline?)"; }
-# a release that was refused or did not build: the tray does not install it by itself again
-# (the update button and `ctl.sh update` still try)
-refused() { rm -f "$cache/refused.week"; echo "$1" > "$cache/refused"; }
-# the same for a week only: what was missing here may be installed by then
-refused_week() { refused "$1"; touch "$cache/refused.week"; }
+# What failed for a release: $cache/refused, the tag and why. What runs by itself (login,
+# --if-stale, automatic updates) leaves that release alone for a week; by hand it is tried again.
+hold() { printf '%s\n%s\n' "$1" "$2" > "$cache/refused"; }
+held() { [ "$(head -1 "$cache/refused" 2>/dev/null)" = "$1" ] && [ -n "$(find "$cache/refused" -mtime -7)" ]; }
 # a build that failed or was cut off: the sources are newer than the program
 unbuilt() { [ -f "$cache/unbuilt" ] && stale; }
 # result in ~/.cache/dynb/update (read by the tray and the store)
 check() {
   local cur tag ahead=0 msg
-  [ -n "$(find "$cache/refused.week" -mtime +6 2>/dev/null)" ] && rm -f "$cache/refused" "$cache/refused.week"
+  [ -n "$(find "$cache/refused" -mtime +6 2>/dev/null)" ] && rm -f "$cache/refused"
   cur=$(local_version)
   if [ "$CHANNEL" = main ]; then
     if git -C "$repo" fetch -q origin main 2>/dev/null; then
@@ -397,7 +413,7 @@ pull_source() {
   git -C "$repo" fetch -q --tags origin || { note "Update failed (offline?)" >&2; return 1; }
   commit=$(verify_tag "$tag") || {
     if [ $? = 1 ]; then
-      refused "$tag"; write_update 0 "$tag" "$tag refused: bad signature"
+      hold "$tag" "its tag is not signed with the DynB release key"; write_update 0 "$tag" "$tag refused: bad signature"
       note "Update refused: $tag is not signed with the DynB release key. Nothing was changed." >&2
     else note "Update failed: cannot check the signature of $tag. Nothing was changed." >&2; fi
     return 1; }
@@ -411,16 +427,16 @@ tarball() { echo "dynb-$1-linux-$(uname -m).tar.gz"; }
 # fetched once. Sets why. 1 could not get or check it, 2 the release itself is wrong, 3 it
 # does not start here, 4 GitHub not reached.
 get_release() {
-  local tag="$1" dir="$2" f v rc cached=1 keep="$cache/download"
+  local tag="$1" dir="$2" f v rc code cached=1 keep="$cache/download"
   f=$(tarball "$tag")
   command -v ssh-keygen >/dev/null || { why="ssh-keygen not found, install openssh"; return 1; }
   cp "$keep/$f" "$dir/tar" 2>/dev/null && cp "$keep/$f.sig" "$dir/sig" 2>/dev/null || cached=
   while :; do
     if [ -z "$cached" ]; then
       echo "downloading $tag..."
-      # curl: 22 is an answer from GitHub (no such file), anything else is the network
-      curl -fsSL --max-time "${DL_SIG:-30}" -o "$dir/sig" "$DOWNLOADS/$tag/$f.sig" \
-        || { [ $? = 22 ] && { why="$tag has no signed download yet"; return 1; }; why="$tag: GitHub not reached"; return 4; }
+      # only a 404 says there is none: a server error or a rate limit is GitHub not reached
+      code=$(curl -fsSL --max-time "${DL_SIG:-30}" -w '%{http_code}' -o "$dir/sig" "$DOWNLOADS/$tag/$f.sig") \
+        || { [ "$code" = 404 ] && { why="$tag has no signed download yet"; return 1; }; why="$tag: GitHub not reached"; return 4; }
       curl -fsSL --max-time "${DL_MAX:-900}" -o "$dir/tar" "$DOWNLOADS/$tag/$f" || { why="the download stopped"; return 4; }
     fi
     signed dynb-release "$dir/sig" < "$dir/tar"; rc=$?
@@ -459,7 +475,7 @@ update_prebuilt() (
   get_release "$tag" "$tmp"
   case $? in
     0) ;;
-    2 | 3) refused_week "$tag"; fail "$why" ;;
+    2 | 3) hold "$tag" "$why"; fail "$why" ;;
     *) fail "$why" ;;
   esac
   new="$tmp/dynb"
@@ -482,7 +498,7 @@ update() {
   pull_source
   case $? in 1) return 1 ;; 2) [ "$CHANNEL" = main ] || stale || return 0 ;; esac
   # without the download there was no second way: that is not the release's fault
-  build || { [ -n "$net_failed" ] || refused "v$(local_version)"; note "Updated, but the build failed: see $rt/build.log" >&2; return 1; }
+  build || { [ -n "$net_failed" ] || held "v$(local_version)" || hold "v$(local_version)" "its build failed"; note "Updated, but the build failed: see $rt/build.log" >&2; return 1; }
   note "DynB updated to v$(local_version)"
   restart_if_running
 }
@@ -620,9 +636,9 @@ case "$1" in
   thumb) thumb_bg "$2" "$3" ;;
   index) index_bg ;;
   check) check ;;
-  update) update ;;
+  update) [ "$2" = auto ] && auto=1; update ;;
   verify) verify_tag "$2" ;;
-  build) build "$2" ;;
+  build) case "$2" in --if-stale | --start) auto=1 ;; esac; build "$2" ;;
   full) full ;;
   bench) if [ -z "$2" ] || [[ "$2" =~ ^[0-9]+$ ]]; then bench_live "$2"; else bench_offline "$2" "$3"; fi ;;
   bench-all) suite run "${@:2}" ;;

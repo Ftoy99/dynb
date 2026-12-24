@@ -37,7 +37,7 @@ fn check_due(u: &Update, now: u64) -> bool {
 /// May `UPDATE=auto` install what the last check found? Only releases (main is not signed),
 /// and not the one ctl.sh refused.
 fn auto_installs(u: &Update, refused: &str) -> bool {
-    u.ahead > 0 && u.latest != "main" && u.latest != refused.trim() && !check_failed(u)
+    u.ahead > 0 && u.latest != "main" && u.latest != refused.lines().next().unwrap_or_default().trim() && !check_failed(u)
 }
 
 /// Write end of the render loop's wake pipe (-1 = none). The render loop sleeps
@@ -175,7 +175,7 @@ fn maybe_check_updates(checking: &Arc<AtomicBool>, sh: &Arc<Shared>) {
         let _ = Command::new(ctl).arg("check").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         let refused = std::fs::read_to_string(cache_dir().join("refused")).unwrap_or_default();
         if get_setting("UPDATE").as_deref() == Some("auto") && auto_installs(&read_update(), &refused) && self_updates() && !sh.paused.load(Relaxed) {
-            ctl_detached("update");
+            ctl_detached("update auto");
         }
         c.store(false, Relaxed);
     });
@@ -246,7 +246,7 @@ mod tests {
     fn auto_update_skips_refused_and_unchecked_releases() {
         let mut u = Update { ahead: 1, latest: "v2.0.0".into(), result: "update available".into(), ..Default::default() };
         assert!(auto_installs(&u, "") && auto_installs(&u, "v1.9.0\n"));
-        assert!(!auto_installs(&u, "v2.0.0\n"));
+        assert!(!auto_installs(&u, "v2.0.0\n") && !auto_installs(&u, "v2.0.0\nits build failed\n"));
         u.result = "check failed (offline?)".into();
         assert!(!auto_installs(&u, ""));
     }
