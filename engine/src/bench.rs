@@ -39,10 +39,12 @@ pub struct Opts {
     pub secs: f32,
     pub frames: usize,
     pub detail: bool,
+    /// draw at 60 frames a second, not back to back: how the driver holds memory when live
+    pub paced: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { id: String::new(), size: (2560, 1440), secs: 30.0, frames: 300, detail: false }
+        Opts { id: String::new(), size: (2560, 1440), secs: 30.0, frames: 300, detail: false, paced: false }
     }
 }
 
@@ -208,7 +210,7 @@ struct Timing {
     gpu_mhz: f64,
 }
 
-fn timing(world: &mut api::World, c: &mut Canvas<OpenGl>, g: &glow::Context, dt: f32, frames: usize) -> Timing {
+fn timing(world: &mut api::World, c: &mut Canvas<OpenGl>, g: &glow::Context, dt: f32, frames: usize, pace: Option<std::time::Duration>) -> Timing {
     let n = world.part_names().len();
     let mut r = Timing { part_step: vec![vec![]; n], part_draw: vec![vec![]; n], ..Default::default() };
     let instr = Instr::new();
@@ -257,6 +259,9 @@ fn timing(world: &mut api::World, c: &mut Canvas<OpenGl>, g: &glow::Context, dt:
             }
         }
         gpu.extend(clock.next(g));
+        if let Some(p) = pace {
+            std::thread::sleep(p.saturating_sub(w0.elapsed()));
+        }
     }
     r.proc = (proc_us() - proc0) / frames as f64;
     gpu.extend(clock.drain(g));
@@ -394,7 +399,8 @@ pub fn run(cfg: &Config, o: &Opts, start: Instant) {
             .collect();
         let _ = write!(s, ",\"gl_names\":[{}],\"detail\":[{}]}}", quotes(&glprof::NAMES), parts.join(","));
     } else {
-        let t = timing(&mut world, c, g, dt, o.frames);
+        let pace = o.paced.then(|| std::time::Duration::from_secs_f64(1.0 / 60.0));
+        let t = timing(&mut world, c, g, if o.paced { cfg.speed / 60.0 } else { dt }, o.frames, pace);
         let [rss, anon, ..] = memory();
         let vram = vram_kb();
         let _ = write!(
@@ -419,7 +425,7 @@ pub fn run(cfg: &Config, o: &Opts, start: Instant) {
 /// (`breakdown`): also per part the flush alone, GPU time and GL calls.
 pub fn print_prof(world: &mut api::World, c: &mut Canvas<OpenGl>, g: &glow::Context, dt: f32, breakdown: bool) {
     let ms = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64 / 1000.0;
-    let t = timing(world, c, g, dt, 300);
+    let t = timing(world, c, g, dt, 300, None);
     let names = world.part_names();
     for (name, v) in names.iter().zip(&t.part_draw) {
         eprintln!("PROF {name:10} {:.3} ms", ms(v));

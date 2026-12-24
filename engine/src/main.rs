@@ -117,12 +117,13 @@ fn parse_args() -> Config {
                 }
                 c.shot = Some((path, secs, w, h, save));
             }
-            // --bench ID|@engine|list [--size WxH] [--secs S] [--frames N] [--detail]
+            // --bench ID|@engine|list [--size WxH] [--secs S] [--frames N] [--detail] [--paced]
             "--bench" => c.bench.get_or_insert_default().id = it.next().unwrap_or("list".into()),
             "--size" => c.bench.get_or_insert_default().size = wh(it.next()).unwrap_or((2560, 1440)),
             "--secs" => c.bench.get_or_insert_default().secs = it.next().and_then(|v| v.parse().ok()).unwrap_or(30.0),
             "--frames" => c.bench.get_or_insert_default().frames = it.next().and_then(|v| v.parse().ok()).unwrap_or(300).max(1),
             "--detail" => c.bench.get_or_insert_default().detail = true,
+            "--paced" => c.bench.get_or_insert_default().paced = true,
             _ => {
                 eprintln!("dynb: unknown arg {a}");
                 log::start("wallpaper");
@@ -132,7 +133,7 @@ fn parse_args() -> Config {
         }
     }
     if c.bench.as_ref().is_some_and(|b| b.id.is_empty()) {
-        eprintln!("dynb: --size, --secs, --frames and --detail need --bench ID");
+        eprintln!("dynb: --size, --secs, --frames, --detail and --paced need --bench ID");
         std::process::exit(2);
     }
     c.fps = c.fps.clamp(30.0, 240.0);
