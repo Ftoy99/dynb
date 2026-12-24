@@ -108,6 +108,12 @@ jobs:
           tar -C dist -czf "$name.tar.gz" dynb
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
 
+      - name: The download installs, and the last release updates to it
+        env:
+          DYNB_PACKAGE: dynb-${{ needs.check.outputs.tag }}-linux-x86_64.tar.gz
+          GH_TOKEN: ${{ github.token }}
+        run: python3 engine/tools/test_package.py
+
       - name: Pretend graphics device
         run: sudo modprobe vgem
 

@@ -22,6 +22,7 @@ for file in "$f" "$zip"; do  # built by our release workflow, from this tag and 
 done
 tar -xzf "$f"
 [ "$(cat dynb/VERSION)" = "$tag" ]
+DYNB_PACKAGE=$f python3 -B "$root/engine/tools/test_package.py"  # unpack, use, update to it
 DYNB_BIN=dynb/engine/target/release/dynb "$root/engine/tools/test_systems.py" --fresh
 ssh-keygen -q -Y sign -n dynb-release -f "$key" "$f"
 # installed copies accept only this key
