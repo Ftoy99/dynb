@@ -542,15 +542,15 @@ impl Store {
                         run = Some(vec!["restart"]);
                         self.paused = false;
                     }
+                    if ui.button("Open log").on_hover_text("what DynB did, for bug reports").clicked() {
+                        self.note = format!("log: {}", log::scrub(&log::path().display().to_string()));
+                        open_log();
+                    }
                 });
                 #[cfg(windows)]
                 if ui.checkbox(&mut self.autostart, "Start with Windows").changed() {
                     win::set_autostart(self.autostart);
                     self.autostart = win::autostart();
-                }
-                if ui.button("Open log").on_hover_text("what DynB did, for bug reports").clicked() {
-                    self.note = format!("log: {}", log::scrub(&log::path().display().to_string()));
-                    open_log();
                 }
                 if let Some(args) = run {
                     ctl_job(args.into_iter().map(String::from).collect(), self.wall_job.clone(), ui.ctx().clone());
