@@ -369,6 +369,8 @@ struct Store {
 
 impl Store {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // the palette is dark: never follow a light system theme (the Windows default)
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
         let mut v = egui::Visuals::dark();
         v.panel_fill = BG;
         v.window_fill = BG;
