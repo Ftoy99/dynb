@@ -1,4 +1,4 @@
-//! Event Horizon: a black hole and its bent accretion disk, drawn by the GPU.
+//! Black Hole: a black hole and its bent accretion disk, drawn by the GPU.
 //!
 //! Light bending never changes, so it is ray traced ONCE per resize into a lookup
 //! texture (where each pixel's ray meets the disk, and where it goes after). A frame

@@ -6,8 +6,8 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ### Added
 - Red Eclipse background: a sun in eclipse behind dark hills, under a painted crimson sky whose brush strokes drift and mirror in a lake.
-- Event Horizon background: a black hole pulls a broken planet with a glowing core into its bent, flowing disk; now and then a piece falls in and a jet shoots out.
-- Banner Tide background: a painted war fleet with burnt, waving banners rows toward a glowing temple; upright screens get their own layout.
+- Black Hole background: it pulls a broken planet with a glowing core into its bent, flowing disk; now and then a piece falls in and a jet shoots out.
+- Tide of Battle background: a painted war fleet with burnt, waving banners rows toward a glowing temple; upright screens get their own layout.
 
 ### Changed
 - Space: 28% less video memory once running (2560x1440: 187 to 136 MB), with the same look.

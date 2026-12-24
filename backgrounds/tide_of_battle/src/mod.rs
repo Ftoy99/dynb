@@ -1,4 +1,4 @@
-//! Banner Tide: a host under great banners rows to a domed temple, painted in thick oil.
+//! Tide of Battle: a host under great banners rows to a domed temple, painted in thick oil.
 //!
 //! Everything starts as an underpainting (shaders and pictures), then brush.rs paints it over
 //! with thousands of strokes that follow the forms. What is still is painted once into

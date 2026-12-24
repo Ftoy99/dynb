@@ -17,7 +17,7 @@ impl Prog {
                 g.shader_source(s, &format!("#version 300 es\nprecision highp float;\n{common}{src}"));
                 g.compile_shader(s);
                 if !g.get_shader_compile_status(s) {
-                    eprintln!("banner_tide shader: {}", g.get_shader_info_log(s));
+                    eprintln!("tide_of_battle shader: {}", g.get_shader_info_log(s));
                     return None;
                 }
                 g.attach_shader(p, s);
@@ -25,7 +25,7 @@ impl Prog {
             }
             g.link_program(p);
             if !g.get_program_link_status(p) {
-                eprintln!("banner_tide program: {}", g.get_program_info_log(p));
+                eprintln!("tide_of_battle program: {}", g.get_program_info_log(p));
                 return None;
             }
             let u = names.iter().map(|&n| (n, g.get_uniform_location(p, n))).collect();
