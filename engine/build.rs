@@ -20,6 +20,11 @@ fn ver(s: &str) -> Vec<u32> {
     s.split('.').map(|n| n.parse().unwrap_or(0)).collect()
 }
 
+/// Windows canonical paths start with `\\\\?\\`, which turns off `..` and `/`: `include_bytes!("../assets/..")` would fail.
+fn plain(p: PathBuf) -> PathBuf {
+    p.to_str().and_then(|s| s.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(p)
+}
+
 /// `id` -> a Rust identifier, or None when it cannot be one.
 fn module_name(id: &str) -> Option<String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
@@ -88,7 +93,7 @@ fn main() {
             }
             let name = if get("name").is_empty() { folder.clone() } else { get("name") };
             let default = j.get("default").and_then(|v| v.as_bool()).unwrap_or(false);
-            bgs.push(Bg { id: folder, module, name, version: get("version"), default, mod_rs: mod_rs.canonicalize().unwrap_or(mod_rs) });
+            bgs.push(Bg { id: folder, module, name, version: get("version"), default, mod_rs: plain(mod_rs.canonicalize().unwrap_or(mod_rs)) });
         }
     }
     bgs.sort_by(|a, b| b.default.cmp(&a.default).then(a.id.cmp(&b.id)));

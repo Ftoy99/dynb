@@ -585,12 +585,8 @@ fn retire_others() {
 /// The normal wallpaper has to be painted again where we were: set it to what it is
 /// (a null path would mean the Windows default). Not when another dynb took over.
 fn repaint_desktop(ctl: HWND) {
-    let mut w = child(null_mut(), null_mut(), "dynb_ctl");
-    while !w.is_null() {
-        if w != ctl {
-            return;
-        }
-        w = child(null_mut(), w, "dynb_ctl");
+    if another(ctl) {
+        return;
     }
     let mut path = [0u16; 1024];
     unsafe {
@@ -598,6 +594,12 @@ fn repaint_desktop(ctl: HWND) {
             SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path.as_mut_ptr().cast(), 0);
         }
     }
+}
+
+/// is another dynb running?
+fn another(ctl: HWND) -> bool {
+    let first = child(null_mut(), null_mut(), "dynb_ctl");
+    first != ctl || !child(null_mut(), ctl, "dynb_ctl").is_null()
 }
 
 /// Sleep until a message arrives or `timeout` passes (None = until a message), then handle
@@ -733,6 +735,10 @@ pub fn run(cfg: Config, start: Instant) {
             handoff = false;
             retire_others();
             write_state(paused); // only now: if this one died early, the old one's state stays true
+        }
+        // no monitor to draw on: leave the desktop to the one that works
+        if handoff && start.elapsed() > PUBLISH && another(ctl) {
+            break;
         }
         let el = pub_t.elapsed();
         if !paused && el >= PUBLISH {
