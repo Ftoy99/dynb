@@ -12,6 +12,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 - Koi Pond, the default background, starts about a quarter sooner (0.4 to 0.3 s on a busy test PC): its textures are now made while the pond fills with lilies. Same picture.
 - Sky Isles starts about a quarter sooner (0.22 to 0.16 s on the same PC): its day and night pictures are unpacked side by side. Same picture.
 - Koi Pond uses about 8% less graphics card time (0.49 to 0.45 ms per frame at 2560x1440 on an RX 6650 XT): leaves and flowers no longer work out colours for the empty part of their squares.
+- Red Eclipse uses about 12% less graphics card time (0.49 to 0.43 ms per frame at 2560x1440): the hill lines are only worked out near the hills, and the sky is not painted below the shore, where nothing reads it.
 
 ### Fixed
 - The ready-made Linux build did not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. It now needs 2.39. Building from source was not affected.

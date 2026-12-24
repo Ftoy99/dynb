@@ -78,9 +78,10 @@ void main() {
     vec3 col;
     const float SHORE = 0.70, HEAD = 0.775;
     // the hills are opaque below their ridges, except near the water line
+    // (the first number of each test is above that ridge's highest point: no need to work it out)
     float u = p.x;
-    if ((p.y < SHORE - 0.003 && p.y > ridge0(u) + 0.004) || (p.y < HEAD - 0.003 && p.y > ridge1(u) + 0.004)
-        || (p.y > ridge2(u) + 0.004 && p.y < 1.0 - 1.5 / size.y)) { // the last row is soft
+    if ((p.y < SHORE - 0.003 && p.y > 0.40 && p.y > ridge0(u) + 0.004) || (p.y < HEAD - 0.003 && p.y > 0.52 && p.y > ridge1(u) + 0.004)
+        || (p.y > 0.84 && p.y > ridge2(u) + 0.004 && p.y < 1.0 - 1.5 / size.y)) { // the last row is soft
         o = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }

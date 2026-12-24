@@ -487,6 +487,9 @@ impl Part for Sky {
                 self.half = !last;
                 g.bind_framebuffer(glow::FRAMEBUFFER, Some(targets[1 - self.shown].fbo));
                 g.viewport(0, 0, tw, th);
+                // `comp.frag` reads the sky down to the shore only, mirrored in the lake included
+                g.enable(glow::SCISSOR_TEST);
+                g.scissor(0, (th as f32 * 0.29) as i32, tw, th);
                 if first {
                     g.use_program(Some(gpu.base));
                     g.uniform_2_f32(at(gpu.base, "size").as_ref(), tw as f32, th as f32);
@@ -504,6 +507,7 @@ impl Part for Sky {
                     }
                     self.shown = 1 - self.shown;
                 }
+                g.disable(glow::SCISSOR_TEST);
                 g.disable(glow::BLEND);
                 g.bind_framebuffer(glow::FRAMEBUFFER, None);
             }
