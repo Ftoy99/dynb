@@ -5,6 +5,7 @@
 DYNB_DESKTOP_TEST is `kwin` (KDE Plasma; needs python3-gobject), `hyprland` (needs grim and
 kwin: it cannot start without a screen, so it runs inside an invisible KDE), or the command
 that starts any desktop made with wlroots, such as `labwc` (needs grim).
+On Sway it also plugs in, turns, resizes and unplugs screens (screens() below).
 test_systems.py runs it on every system in systems.json. DYNB_BIN picks the program, default engine/target/release/dynb. A starting DynB stops
 every other one it can see, so outside a container all of this runs in its own process
 namespace with its own HOME and XDG_RUNTIME_DIR: it never touches the running wallpaper.
@@ -44,9 +45,86 @@ def picture():
         return 4, f.read()
 
 
-def colours():
-    n, data = picture()
+def colours(n=0, data=b""):
+    if not n:
+        n, data = picture()
     return len({data[i:i + n] for i in range(0, len(data) - n, n * 97)})
+
+
+def screens(out):
+    """Sway only: screens come, go and change while DynB runs. Returns what went wrong, or None."""
+    def swaymsg(*args):
+        subprocess.run(["swaymsg", "-q", *args], check=True)
+
+    def names():
+        r = subprocess.run(["swaymsg", "-rt", "get_outputs"], capture_output=True, check=True)
+        return [o["name"] for o in json.loads(r.stdout) if o["active"]]
+
+    def grab(name):
+        ppm = subprocess.run(["grim", "-o", name, "-t", "ppm", "-"], capture_output=True, check=True).stdout
+        _, size, _, data = ppm.split(b"\n", 3)
+        return tuple(map(int, size.split())), data
+
+    def start():
+        usage.unlink(missing_ok=True)
+        p = subprocess.Popen([BIN, "--preset", "koi_pond", "--fps", "30"], stdout=out, stderr=out)
+        wait("DynB to draw", lambda: p.poll() is not None or (usage.exists() and "\nfps " in usage.read_text()))
+        return p
+
+    def filled(when, name, size=None):
+        end = time.monotonic() + 8
+        while True:
+            (w, h), data = grab(name)
+            if dynb.poll() is not None:
+                return f"DynB ended {when}"
+            if size and (w, h) != size:
+                wrong = f"the screen is {w}x{h}, not {size[0]}x{size[1]}"
+            elif colours(3, data) < PICTURE:
+                wrong = "no background"
+            else:  # a row or column that is all the colour of the empty desktop
+                rows = sum(data[y * w * 3:(y + 1) * w * 3] == bare * w for y in range(h))
+                cols = sum(all(data[x * 3 + c::w * 3] == bare[c:c + 1] * h for c in range(3)) for x in range(w))
+                if not rows and not cols:
+                    return None
+                wrong = f"{rows} empty rows and {cols} empty columns of {w}x{h}"
+            if time.monotonic() > end:
+                return f"screen {name} {when}: {wrong}"
+            time.sleep(0.5)
+
+    run_dir = pathlib.Path(os.environ["XDG_RUNTIME_DIR"])
+    os.environ["SWAYSOCK"] = str(next(run_dir.glob("sway-ipc.*.sock")))
+    usage = run_dir / "dynb/usage"
+    first, = names()
+    bare = grab(first)[1][:3]
+    dynb = start()
+    swaymsg("create_output")
+    second = next(n for n in names() if n != first)
+    if bad := filled("after a second screen was plugged in", second) or filled("after a second screen was plugged in", first):
+        return bad
+    old, dynb = dynb, start()
+    old.wait(10)
+    if bad := filled("when DynB starts with two screens", first) or filled("when DynB starts with two screens", second):
+        return bad
+    # bigger than the 1920x1080 a new screen starts with, so a program that keeps its size leaves a strip
+    for change, value, size in (("resolution", "2560x1440", (2560, 1440)), ("transform", "90", (1440, 2560))):
+        swaymsg("output", second, change, value)
+        if bad := filled(f"after {change} {value}", second, size):
+            return bad
+    swaymsg("output", second, "unplug")
+    for gone, back in (("disable", "enable"), ("unplug", None)):
+        swaymsg("output", first, gone)
+        time.sleep(2)
+        if dynb.poll() is not None:
+            return f"DynB ended when the only screen went away ({gone})"
+        if back:
+            swaymsg("output", first, back)
+        else:
+            swaymsg("create_output")
+        if bad := filled(f"when the only screen came back after {gone}", names()[0]):
+            return bad
+    dynb.send_signal(signal.SIGTERM)
+    dynb.wait(10)
+    return None
 
 
 def inside(tmp):
@@ -91,6 +169,11 @@ def inside(tmp):
         seen["store"] = round(100 * changed * n * 97 / len(now)) if store.poll() is None else 0
         if seen["store"] >= STORE or store.poll() is not None:
             break
+    if DESKTOP.startswith("sway"):
+        store.kill()
+        store.wait()
+        time.sleep(1)
+        seen["screens"] = screens(out)
     print("SEEN " + json.dumps(seen), flush=True)
 
 
@@ -116,10 +199,11 @@ class Desktop(unittest.TestCase):
         self.assertTrue(line, f"{r.stdout}{r.stderr}{logs}")
         seen = json.loads(line[5:])
         print(seen, file=sys.stderr)
-        store = seen.pop("store")
+        store, screen = seen.pop("store"), seen.pop("screens", None)
         self.assertLess(seen.pop("empty"), 100, "the empty desktop should be plain, or this test proves nothing")
         self.assertGreaterEqual(store, STORE, f"the store does not show{logs}")
         self.assertEqual([n for n, c in seen.items() if c < PICTURE], [], f"backgrounds that do not show{logs}\ncolours: {seen}")
+        self.assertFalse(screen, f"{logs}\nscreens: {screen}")
 
 
 if __name__ == "__main__":

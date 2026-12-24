@@ -60,7 +60,7 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 > [!NOTE]
 > The 1.3.0 Linux download does not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. The next release fixes this; until then, [build it from source](#install) there.
 
-**How it is tested:** DynB is started on each system, and every background and the store have to show on the screen. This runs on every change (Hyprland: before a release, on a PC with a graphics card). The next releases are only published after their own Linux programs pass on every one of these systems.
+**How it is tested:** DynB is started on each system, and every background and the store have to show on the screen. On Sway, screens are also plugged in, turned, resized and unplugged while it runs. This runs on every change (Hyprland: before a release, on a PC with a graphics card). The next releases are only published after their own Linux programs pass on every one of these systems.
 
 Try it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
 
