@@ -11,6 +11,15 @@
       "default": true
     },
     {
+      "id": "event_horizon",
+      "name": "Event Horizon",
+      "description": "A black hole tears a broken planet apart into its bent, flowing disk. Every few minutes the disk flares and a jet shoots out.",
+      "author": "Ftoy99",
+      "version": "1.0.0",
+      "min_dynb": "1.2.1",
+      "default": false
+    },
+    {
       "id": "morning_city",
       "name": "Morning City",
       "description": "Sunrise over a waterfront city: commuters, a train, a plane with a contrail, satellites, bird flocks, steam, flickering lamps and cherry petals.",
