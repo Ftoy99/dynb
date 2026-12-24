@@ -759,7 +759,7 @@ impl eframe::App for Store {
             });
         }
         if let Job::Running(t) = &*self.pkg_job.lock().unwrap() {
-            self.note = format!("{}… {} s (download + rebuild)", self.pkg_what, t.elapsed().as_secs());
+            self.note = format!("{}… {} s (may download or rebuild)", self.pkg_what, t.elapsed().as_secs());
         }
         let running = matches!(*self.bench_job.lock().unwrap(), Job::Running(_))
             || matches!(*self.pkg_job.lock().unwrap(), Job::Running(_));

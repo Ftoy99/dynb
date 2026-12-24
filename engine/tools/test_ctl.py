@@ -149,7 +149,14 @@ class Ctl(unittest.TestCase):
         run("tar", "-C", new.parent, "-czf", tar, "dynb")
         run("ssh-keygen", "-q", "-Y", "sign", "-n", "dynb-release", "-f", key, tar)
         self.assertIn("does not run", self.ctl("update", ok=False).stderr)
-        self.assertFalse((self.cache / "refused").exists(), "does not run")
+        # this PC's fault, maybe: the tray leaves it alone for a week only
+        self.assertEqual((self.cache / "refused").read_text(), "v2.0.0\n")
+        self.ctl("check")
+        self.assertTrue((self.cache / "refused").exists(), "forgotten at once")
+        old = time.time() - 8 * 86400
+        os.utime(self.cache / "refused.week", (old, old))
+        self.ctl("check")
+        self.assertFalse((self.cache / "refused").exists(), "not forgotten after a week")
         # an ssh-keygen too old to verify
         self.stub("ssh-keygen", "exit 1")
         r = self.ctl("update", ok=False)
@@ -220,6 +227,181 @@ class Ctl(unittest.TestCase):
         run("ssh-keygen", "-q", "-Y", "sign", "-n", "dynb-release", "-f", self.key("other"), tar)
         self.assertIn("not signed", self.ctl("update", ok=False).stderr)
         self.assertEqual((self.cache / "refused").read_text(), "v2.0.0\n")
+
+
+@unittest.skipIf(sys.platform != "linux", "ctl.sh is Linux only")
+class Ready(Ctl):
+    """a source install at a release tag takes the release's programs instead of compiling"""
+    # only the helpers of Ctl, not its tests
+    for name in [n for n in vars(Ctl) if n.startswith("test_")]:
+        locals()[name] = None
+    del name
+
+    def program(self, version, extra=""):
+        return f'#!/bin/sh\necho "dynb {version}"\n{extra}'
+
+    def release(self, tag="v1.0.0", signer=None, version=None):
+        """commit what is here as `tag`, and offer its signed Linux download"""
+        key = self.tmp / "key"
+        if not key.exists():
+            self.key("key")
+            self.trust(key)
+            self.stub("curl", f'echo "$*" >> "{self.tmp}/curl.args"\n' + CURL.split("\n", 1)[1])
+            self.stub("cargo", f'''echo "$*" >> "{self.tmp}/cargo.args"
+mkdir -p "$CARGO_TARGET_DIR/release"
+printf '#!/bin/sh\\necho "dynb built"\\n' > "$CARGO_TARGET_DIR/release/dynb"; chmod +x "$CARGO_TARGET_DIR/release/dynb"''')
+            for bg in ("koi_pond", "opal"):
+                (self.repo / f"backgrounds/{bg}/src").mkdir(parents=True)
+                (self.repo / f"backgrounds/{bg}/manifest.json").write_text("{}")
+                (self.repo / f"backgrounds/{bg}/src/mod.rs").write_text("")
+            (self.repo / "backgrounds/index.json").write_text('{"backgrounds": [{"id": "koi_pond"}, {"id": "opal"}]}')
+            self.git_init()
+            self.git("config", "gpg.format", "ssh")
+            self.git("config", "user.signingkey", str(key))
+        (self.repo / "engine/Cargo.toml").write_text(f'version = "{tag[1:]}"\n')
+        self.git("add", "engine", *(["backgrounds"] if (self.repo / "backgrounds/opal").exists() else []))
+        self.git("commit", "-q", "--allow-empty", "-m", tag)
+        self.git("tag", "-s", "-m", tag, tag)
+        new = self.tmp / f"new-{tag}/dynb"
+        (new / "engine/target/release").mkdir(parents=True)
+        (new / "VERSION").write_text(f"{tag}\n")
+        for name in ("dynb", "dynb-store"):
+            path = new / "engine/target/release" / name
+            path.write_text(self.program(version or tag[1:]))
+            path.chmod(0o755)
+            os.utime(path, (1, 1))  # built long before this checkout
+        self.tar = self.serve / f"dynb-{tag}-linux-{os.uname().machine}.tar.gz"
+        run("tar", "-C", new.parent, "-czf", self.tar, "dynb")
+        pathlib.Path(f"{self.tar}.sig").unlink(missing_ok=True)
+        run("ssh-keygen", "-q", "-Y", "sign", "-n", "dynb-release", "-f", signer or key, self.tar)
+        self.bin = self.tmp / "target/release/dynb"
+        self.store = self.tmp / "target/release/dynb-store"
+
+    def calls(self, name):
+        path = self.tmp / f"{name}.args"
+        lines = path.read_text().splitlines() if path.exists() else []
+        path.unlink(missing_ok=True)
+        return lines
+
+    def settings(self, text):
+        conf = self.tmp / "home/.config/dynb/settings"
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text(text)
+
+    def assertCompiled(self):
+        self.assertEqual(len(self.calls("cargo")), 1)
+        self.assertIn("built", self.bin.read_text())
+
+    def assertFetched(self, version="1.0.0"):
+        self.assertEqual(self.calls("cargo"), [])
+        self.assertEqual(self.bin.read_text(), self.program(version))
+        self.assertEqual(self.store.read_text(), self.program(version))
+
+    def test_a_release_checkout_is_not_compiled(self):
+        self.release()
+        self.ctl("build")
+        self.assertFetched()
+        self.assertTrue(self.calls("curl"))
+        for args in (["build", "--if-stale"], ["build", "--start"], ["build"]):
+            self.ctl(*args)
+        self.assertEqual((self.calls("cargo"), self.calls("curl")), ([], []))
+        # the download is kept
+        self.bin.unlink()
+        self.ctl("build")
+        self.assertFetched()
+        self.assertEqual(self.calls("curl"), [])
+
+    def test_backgrounds_need_no_download_and_no_build(self):
+        self.release()
+        self.git("sparse-checkout", "set", "--cone", "engine", "backgrounds/koi_pond")
+        self.ctl("build")
+        self.calls("curl")
+        self.assertIn("available", self.ctl("list").stdout)
+        time.sleep(1.1)  # the files checked out now are newer than the program
+        self.ctl("install", "opal")
+        self.assertTrue((self.repo / "backgrounds/opal/src/mod.rs").exists())
+        self.ctl("use", "opal")
+        self.assertIn("* opal                 installed", self.ctl("list").stdout)
+        self.ctl("remove", "opal")
+        self.ctl("build", "--if-stale")
+        self.assertEqual((self.calls("cargo"), self.calls("curl")), ([], []))
+
+    def test_edits_and_new_tags(self):
+        self.release()
+        self.ctl("build")
+        time.sleep(1.1)
+        (self.repo / "engine/src/a.rs").write_text("edited")
+        self.ctl("build", "--if-stale")
+        self.assertCompiled()
+        (self.repo / "engine/src/a.rs").unlink()
+        time.sleep(1.1)
+        self.release("v1.1.0")
+        self.ctl("build", "--if-stale")
+        self.assertFetched("1.1.0")
+
+    def test_what_still_compiles(self):
+        def offline():
+            self.stub("curl", "exit 7")
+
+        def no_download():
+            self.tar.unlink()
+
+        def not_at_a_tag():
+            self.git("commit", "-q", "--allow-empty", "-m", "after")
+
+        def local_edit():
+            (self.repo / "engine/Cargo.toml").write_text('version = "1.0.0"\n# mine\n')
+
+        def local_background():
+            (self.repo / "backgrounds/mine").mkdir()
+            (self.repo / "backgrounds/mine/manifest.json").write_text("{}")
+
+        cases = {"main channel": lambda: self.settings("CHANNEL=main\n"), "asked to": lambda: self.settings("COMPILE=always\n"),
+                 "offline": offline, "no download": no_download, "not at a tag": not_at_a_tag,
+                 "local edit": local_edit, "local background": local_background, "another version": None}
+        for what, change in cases.items():
+            with self.subTest(what):
+                self.tearDown()
+                self.setUp()
+                self.release(version=None if change else "0.9.0")
+                if change:
+                    change()
+                self.ctl("build")
+                self.assertCompiled()
+
+    def test_a_badly_signed_download_is_not_used(self):
+        other = self.key("other")
+        self.release(signer=other)
+        r = self.ctl("build")
+        self.assertIn("not signed with the DynB release key", r.stdout + r.stderr)
+        self.assertCompiled()
+
+    def test_a_cut_copy_leaves_the_old_wallpaper(self):
+        self.release()
+        self.ctl("build")
+        time.sleep(1.1)
+        self.release("v1.1.0")
+        self.stub("mv", f'for a; do :; done; case "$a" in */dynb) kill -9 $PPID; exit 1 ;; esac; exec {shutil.which("mv")} "$@"')
+        self.stub("cargo", "exit 1")  # killed before it could build either
+        self.ctl("build", "--if-stale", ok=False)
+        self.assertEqual(self.bin.read_text(), self.program("1.0.0"))
+        self.assertEqual(self.store.read_text(), self.program("1.1.0"))
+        (self.tmp / "bin/mv").unlink()
+        self.calls("cargo")
+        self.ctl("build", "--if-stale")
+        self.assertFetched("1.1.0")
+
+    def test_start_does_not_wait_offline(self):
+        self.release()
+        self.ctl("build")
+        time.sleep(1.1)
+        self.release("v1.1.0")
+        self.stub("curl", "exit 28")
+        self.ctl("build", "--start")
+        self.assertEqual(self.calls("cargo"), [])
+        self.assertEqual(self.bin.read_text(), self.program("1.0.0"))
+        self.ctl("build", "--if-stale")
+        self.assertCompiled()
 
 
 if __name__ == "__main__":

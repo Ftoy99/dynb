@@ -7,8 +7,8 @@ logdir="${XDG_RUNTIME_DIR:-/tmp}/dynb"; mkdir -p "$logdir"
 conf="$HOME/.config/dynb/settings"
 [ -f "$conf" ] && . "$conf"
 bin="${DYNB_TARGET:-$engine/target}/release/dynb"
-# rebuild (wallpaper + dynb-store) when the binary is missing or older than any source
-"$here/ctl.sh" build --if-stale
+# build or fetch (wallpaper + dynb-store) when the binary is missing or older than any source
+"$here/ctl.sh" build --start
 if [ ! -x "$bin" ]; then
   command -v notify-send >/dev/null && notify-send dynb "build failed, see $logdir/build.log"
   echo "dynb: no binary, see $logdir/build.log" >&2; exit 1

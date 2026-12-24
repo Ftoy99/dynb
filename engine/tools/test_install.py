@@ -49,6 +49,7 @@ class Install(unittest.TestCase):
             DYNB_TARGET=str(cls.tmp / "target"), PATH=f"{cls.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
             CARGO_HOME=os.environ.get("CARGO_HOME", str(real / ".cargo")),
             RUSTUP_HOME=os.environ.get("RUSTUP_HOME", str(real / ".rustup")),
+            COMPILE="always",  # on a release commit ctl.sh would download the programs instead
         )
         # the origin of the installs: HEAD is its main, with the release tags
         cls.origin = cls.tmp / "origin.git"

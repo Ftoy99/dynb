@@ -119,7 +119,7 @@ dynb &                 # start; `exec-once = dynb` in your Hyprland config start
 
 ### Linux: build from source
 
-You also need a stable Rust toolchain (`cargo`, 1.95 or newer) and `git`.
+You also need `git`. At a release, DynB takes the release's signed programs instead of compiling them. It compiles when you changed something, when you follow `main`, or when the ready programs don't run on your system (or you set `COMPILE=always` in `~/.config/dynb/settings`). Only then you need a stable Rust toolchain (`cargo`, 1.95 or newer) and the build libraries listed in [AGENTS.md](AGENTS.md).
 
 ```sh
 # 1. Clone the latest release (not main)
@@ -129,8 +129,8 @@ cd ~/dynb
 git sparse-checkout set engine backgrounds/koi_pond
 git checkout "$tag"
 
-# 2. Build (as your user, no sudo)
-cd engine && cargo build --release
+# 2. Get the programs: downloaded, or compiled here (as your user, no sudo)
+engine/hyprland/ctl.sh build
 
 # 3. Start it
 ~/dynb/engine/hyprland/ctl.sh start
@@ -215,7 +215,7 @@ Settings live in `~/.config/dynb/settings`. More about measuring: [Benchmarking]
 
 ## Updates
 
-DynB updates only from official releases. The Linux download and source installs can do it themselves (the button in the window, or `ctl.sh update`): the release must be signed with the DynB release key, or it is refused. A download gets the new files and needs no Rust; a source install rebuilds. Your backgrounds and settings are kept. The Arch package updates with `makepkg -si`, and Windows by unzipping the new version. (v1.0.0 cannot update itself: download once by hand.)
+DynB updates only from official releases. The Linux download and source installs can do it themselves (the button in the window, or `ctl.sh update`): the release must be signed with the DynB release key, or it is refused. A download gets the new files. A source install gets the release's programs the same way and needs Rust only when it has to compile. Your backgrounds and settings are kept. The Arch package updates with `makepkg -si`, and Windows by unzipping the new version. (v1.0.0 cannot update itself: download once by hand.)
 
 ## Make your own background
 

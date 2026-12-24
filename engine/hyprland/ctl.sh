@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # dynb control for Hyprland (CLI; the tray icon lives in the app itself).
 # Settings: ~/.config/dynb/settings (PRESET, FPS, SPEED, MONITORS=different|same, PRESETS=installed ids,
-# UPDATE=engine|auto|off (check | check and install | neither), CHANNEL=release|main); run.sh reads them.
+# UPDATE=engine|auto|off (check | check and install | neither), CHANNEL=release|main, COMPILE=always); run.sh reads them.
+# A source install at a release tag takes that release's signed programs instead of compiling
+# them; COMPILE=always builds them here anyway.
 # Updates follow GitHub releases (tags vX.Y.Z); CHANNEL=main follows the main branch (dev machines).
 usage="usage: ctl.sh <command>
   wallpaper:   start | stop | restart | pause | resume | fps N | use ID
@@ -60,8 +62,45 @@ restart_if_running() { [ -z "$DYNB_TEST" ] && [ "$(state)" != off ] && start; re
 toggle_pause() { pkill -USR1 -x dynb; }
 
 # ---- build ----
+# the release programs put here for the commit now checked out, nothing changed since
+ready_mark() { echo "$(git -C "$repo" rev-parse HEAD 2>/dev/null) $(stat -c '%i.%s.%Y' "$bin" 2>/dev/null)"; }
+clean() { [ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- engine backgrounds 2>/dev/null)" ]; }
+# they have every background built in: a newly checked out one needs nothing
+is_ready() { [ -f "$bin.ready" ] && [ "$(cat "$bin.ready")" = "$(ready_mark)" ] && clean; }
+# the release tag whose programs are the same as what would be built here; fails: build
+ready_tag() {
+  local tag
+  [ "$CHANNEL" != main ] && [ "$COMPILE" != always ] && [ -z "$DYNB_SANDBOX" ] || return 1
+  tag=$(git -C "$repo" describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null) || return 1
+  [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] && clean || return 1
+  [ "$(verify_tag "$tag" 2>/dev/null)" = "$(git -C "$repo" rev-parse HEAD)" ] && echo "$tag"
+}
+# Put the release's programs in place of a build. 1: build, 4: GitHub not reached.
+fetch_ready() (
+  tag=$(ready_tag) || exit 1
+  mkdir -p "$target/release" || exit 1
+  # left by a cut one
+  find "$target/release" -maxdepth 1 -name '.ready.*' -mmin +60 -exec rm -rf {} + 2>/dev/null
+  tmp=$(mktemp -d "$target/release/.ready.XXXXXX") || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  get_release "$tag" "$tmp"
+  case $? in
+    0) ;;
+    2) note "$why, so DynB is built from source instead"; exit 1 ;;
+    4) echo "no ready program: $why"; exit 4 ;;
+    *) echo "no ready program: $why"; exit 1 ;;
+  esac
+  new="$tmp/dynb/engine/target/release"
+  touch "$new/dynb" "$new/dynb-store" # newer than the checkout
+  # renamed into place (a running one is not disturbed), the window first: a cut in between
+  # never leaves a new wallpaper with an old window
+  mv -f "$new/dynb-store" "$target/release/dynb-store" && mv -f "$new/dynb" "$bin" || exit 1
+  ready_mark > "$bin.ready"
+  rm -f "$cache/unbuilt"
+)
 stale() {
   [ -x "$bin" ] || return 0
+  is_ready && return 1
   [ -n "$(find "$engine/src" "$engine/store/src" "$engine/build.rs" "$engine/Cargo.toml" "$engine/store/Cargo.toml" -newer "$bin" -print -quit 2>/dev/null)" ] && return 0
   # any background folder added/removed/changed (previews and docs do not count)
   [ -n "$(find "$bgdir" \( -name preview.png -o -name index.json -o -name README.md \) -prune -o -newer "$bin" -print -quit 2>/dev/null)" ]
@@ -72,7 +111,17 @@ build() {
   [ -d "$engine/src" ] && [ -f "$engine/Cargo.toml" ] || { [ -x "$bin" ]; return; }
   # the default background may be new to an older sparse checkout (offline: next start tries again)
   if is_sparse && tracked "$DEFAULT_BG" && ! present "$DEFAULT_BG"; then apply_sparse; fi
-  [ "$1" = --if-stale ] && ! stale && return 0
+  case "$1" in
+    --if-stale | --start) stale || return 0 ;;
+    *) is_ready && return 0 ;;
+  esac
+  # at login (run.sh) a download may not take long
+  [ "$1" = --start ] && local DL_SIG=10 DL_MAX=20
+  fetch_ready
+  case $? in
+    0) return 0 ;;
+    4) [ "$1" = --start ] && "$bin" --version >/dev/null 2>&1 && { echo "starting the program already here"; return 0; } ;;
+  esac
   echo "building (log: $rt/build.log)..."
   : > "$cache/unbuilt" # until a build succeeds
   if (cd "$engine" && CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then
@@ -281,12 +330,15 @@ last_check() { sed -n "s/^$1=//p" "$cache/update" 2>/dev/null; }
 check_failed() { write_update "$(last_check ahead)" "$(last_check latest)" "check failed (offline?)"; echo "check failed (offline?)"; }
 # a release that was refused or did not build: the tray does not install it by itself again
 # (the update button and `ctl.sh update` still try)
-refused() { echo "$1" > "$cache/refused"; }
+refused() { rm -f "$cache/refused.week"; echo "$1" > "$cache/refused"; }
+# the same for a week only: what was missing here may be installed by then
+refused_week() { refused "$1"; touch "$cache/refused.week"; }
 # a build that failed or was cut off: the sources are newer than the program
 unbuilt() { [ -f "$cache/unbuilt" ] && stale; }
 # result in ~/.cache/dynb/update (read by the tray and the store)
 check() {
   local cur tag ahead=0 msg
+  [ -n "$(find "$cache/refused.week" -mtime +6 2>/dev/null)" ] && rm -f "$cache/refused" "$cache/refused.week"
   cur=$(local_version)
   if [ "$CHANNEL" = main ]; then
     if git -C "$repo" fetch -q origin main 2>/dev/null; then
@@ -344,32 +396,56 @@ pull_source() {
   write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
 }
 tarball() { echo "dynb-$1-linux-$(uname -m).tar.gz"; }
+# get_release TAG DIR: unpack into DIR/dynb the Linux download of TAG, if it is signed with a
+# release key, is that version and starts here. The download is kept, so it is fetched once.
+# Sets why. 1 could not get or check it, 2 the release itself is wrong, 3 it does not start
+# here, 4 GitHub not reached.
+get_release() {
+  local tag="$1" dir="$2" f v keep="$cache/download"
+  f=$(tarball "$tag")
+  command -v ssh-keygen >/dev/null || { why="ssh-keygen not found, install openssh"; return 1; }
+  if cp "$keep/$f" "$dir/tar" 2>/dev/null && cp "$keep/$f.sig" "$dir/sig" 2>/dev/null; then
+    signed dynb-release "$dir/sig" < "$dir/tar"
+    # a damaged copy: fetch it again
+    case $? in 0) ;; 1) rm -f "$keep/$f" ;; *) why="cannot check the signature of $tag"; return 1 ;; esac
+  fi
+  if [ ! -f "$keep/$f" ]; then
+    echo "downloading $tag..."
+    # curl: 22 is an answer from GitHub (no such file), anything else is the network
+    curl -fsSL --max-time "${DL_SIG:-30}" -o "$dir/sig" "$DOWNLOADS/$tag/$f.sig" \
+      || { [ $? = 22 ] && { why="$tag has no signed download yet"; return 1; }; why="$tag: GitHub not reached"; return 4; }
+    curl -fsSL --max-time "${DL_MAX:-900}" -o "$dir/tar" "$DOWNLOADS/$tag/$f" || { why="the download stopped"; return 4; }
+    signed dynb-release "$dir/sig" < "$dir/tar"
+    case $? in 0) ;; 1) why="$tag is not signed with the DynB release key"; return 2 ;; *) why="cannot check the signature of $tag"; return 1 ;; esac
+    mkdir -p "$keep" && rm -f "$keep"/* && cp "$dir/sig" "$keep/$f.sig" && cp "$dir/tar" "$keep/$f.part" && mv "$keep/$f.part" "$keep/$f"
+  fi
+  tar -xzf "$dir/tar" --no-same-owner -C "$dir" || { why="cannot unpack $tag"; return 1; }
+  # an old signed file cannot be passed off as a newer version
+  [ "$(cat "$dir/dynb/VERSION")" = "$tag" ] || { why="the download is not $tag"; return 2; }
+  # not starting may be this PC's fault (a missing library), another version number is the release's
+  v=$("$dir/dynb/engine/target/release/dynb" --version 2>/dev/null) || { why="$tag does not run on this system"; return 3; }
+  [ "$v" = "dynb ${tag#v}" ] || { why="the download is not $tag"; return 2; }
+}
 # Release tarball install: download the next one, check its signature and that it runs here,
 # then put its files over this copy. Until that last step nothing is changed.
 # Returns 0 updated, 1 failed, 2 nothing newer.
 update_prebuilt() (
   cur=$(local_version); tag=$(latest_tag)
-  local v
   fail() { note "Update failed: $1. Nothing was changed." >&2; exit 1; }
   reject() { refused "$tag"; fail "$1"; }
   [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || fail "no release found (offline?)"
   newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; exit 2; }
-  command -v ssh-keygen >/dev/null || fail "ssh-keygen not found, install openssh"
   # next to the files it replaces, so they can be linked into place
   tmp=$(mktemp -d "$repo/.update.XXXXXX") || fail "cannot write to $repo"
   trap 'rm -rf "$tmp"' EXIT
-  echo "downloading $tag..."
-  curl -fsSL --max-time 30 -o "$tmp/sig" "$DOWNLOADS/$tag/$(tarball "$tag").sig" || fail "$tag has no signed download yet"
-  curl -fsSL --max-time 900 -o "$tmp/tar" "$DOWNLOADS/$tag/$(tarball "$tag")" || fail "the download stopped"
-  signed dynb-release "$tmp/sig" < "$tmp/tar"
-  case $? in 0) ;; 1) reject "$tag is not signed with the DynB release key" ;; *) fail "cannot check the signature of $tag" ;; esac
-  tar -xzf "$tmp/tar" --no-same-owner -C "$tmp" || fail "cannot unpack $tag"
+  get_release "$tag" "$tmp"
+  case $? in
+    0) ;;
+    2) reject "$why" ;;
+    3) refused_week "$tag"; fail "$why" ;;
+    *) fail "$why" ;;
+  esac
   new="$tmp/dynb"
-  # an old signed file cannot be passed off as a newer version
-  [ "$(cat "$new/VERSION")" = "$tag" ] || reject "the download is not $tag"
-  # not starting may be this PC's fault (a missing library), another version number is the release's
-  v=$("$new/engine/target/release/dynb" --version 2>/dev/null) || fail "$tag does not run on this system"
-  [ "$v" = "dynb ${tag#v}" ] || reject "the download is not $tag"
   # VERSION last: an interrupted copy is seen as the old version and done again
   rm "$new/VERSION"
   cp -al --remove-destination "$new/." "$repo/" 2>/dev/null || cp -a --remove-destination "$new/." "$repo/" \

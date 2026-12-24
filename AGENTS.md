@@ -20,13 +20,18 @@ Run each line; every one must succeed.
 ```sh
 echo "$XDG_SESSION_TYPE"                 # must print: wayland
 hyprctl version                          # Hyprland running (other wlroots compositors: check they support wlr-layer-shell)
-cargo --version && rustc --version       # Rust stable toolchain, 1.95 or newer
 git --version
 curl --version | head -1
 python3 --version                        # ctl.sh uses it to list and update
 command -v ssh-keygen                    # openssh, verifies updates
 command -v wl-copy                       # wl-clipboard
 command -v notify-send                   # libnotify
+```
+
+Step 4 downloads the release's ready programs. Only if it has to compile (it says `building`, for example on a processor or system the download does not run on) are these needed too:
+
+```sh
+cargo --version && rustc --version       # Rust stable toolchain, 1.95 or newer
 pkg-config --exists wayland-client egl glesv2 xkbcommon && echo ok   # build libs
 ```
 
@@ -77,13 +82,13 @@ test -f ~/dynb/backgrounds/index.json && test -f ~/dynb/backgrounds/koi_pond/man
 
 The sparse set holds the engine and the default background only; `ctl.sh install <id>` adds other backgrounds later.
 
-## 4. Build
+## 4. Get the programs
 
 ```sh
-cd ~/dynb/engine && cargo build --release
+~/dynb/engine/hyprland/ctl.sh build
 ```
 
-Takes from under a minute to a few minutes the first time. Check:
+Downloads them, or compiles them (under a minute to a few minutes). Check:
 
 ```sh
 test -x ~/dynb/engine/target/release/dynb && test -x ~/dynb/engine/target/release/dynb-store && echo ok
@@ -139,7 +144,7 @@ Report to the user: the tag installed, the `bench` output (cpu, rss_avg, fps), a
 ~/dynb/engine/hyprland/ctl.sh update
 ```
 
-Moves to the latest release tag (refused if it is not signed with the DynB release key), rebuilds and restarts. Never `git pull` main.
+Moves to the latest release tag (refused if it is not signed with the DynB release key), downloads or rebuilds the programs and restarts. Never `git pull` main.
 
 ## Uninstall
 
