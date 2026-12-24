@@ -199,7 +199,10 @@ def main(folder, out):
     try:
         bmp(tmp / "old.bmp", win.w, win.h)
         win.set_wallpaper(str(tmp / "old.bmp"))
-        win.close(title="System Properties")  # GitHub's machines start with a message about the paging file
+        for _ in range(5):  # GitHub's machines start with a message about the paging file; closing it opens the settings
+            win.close(title="System Properties")
+            win.close(title="Performance Options")
+            time.sleep(1)
         win.minimise_all()
         time.sleep(5)
         empty = look("0-empty")
