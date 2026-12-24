@@ -1,46 +1,62 @@
 name: Release
 
+# A pushed tag builds the release files, tests exactly those files on every system, and only
+# then makes a draft release. engine/tools/publish.sh signs it and makes it public.
+# No build cache here: a release is built from nothing but the source.
+# Started by hand it does the same without making a release: a rehearsal.
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    # an old system on purpose: a program built on a newer one does not start on older ones
-    runs-on: ubuntu-24.04
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Version from tag
+      - name: Version
         id: ver
         run: |
-          tag="${GITHUB_REF_NAME}"
-          ver="${tag#v}"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          case "$GITHUB_REF" in
+            refs/tags/v*) ver="${GITHUB_REF_NAME#v}" ;;
+            *) ver=$(sed -n 's/^version = "\(.*\)"/\1/p' engine/Cargo.toml | head -1) ;;
+          esac
+          echo "tag=v$ver" >> "$GITHUB_OUTPUT"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           # suffix (v1.1.0-rc.1) = prerelease; the in-app updater ignores those
           case "$ver" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
 
       # installed apps refuse unsigned tags, so never publish one
       - name: Tag is signed with the release key
+        if: github.ref_type == 'tag'
         run: |
           git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           engine/hyprland/ctl.sh verify "$GITHUB_REF_NAME"
 
-      - name: Release notes from CHANGELOG
+      - name: CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          ver="${{ steps.ver.outputs.version }}"
-          awk -v v="$ver" '
-            index($0, "## [" v "]") == 1 { on = 1; next }
-            on && /^## \[/ { exit }
-            on && /^\[[^]]+\]: / { exit }
-            on { print }
-          ' CHANGELOG.md | sed -e '/./,$!d' > notes.md
-          [ -s notes.md ] || { echo "::error file=CHANGELOG.md::no section for [$ver]"; exit 1; }
-          cat notes.md
+          result=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --limit 1 --json conclusion -q '.[0].conclusion')
+          [ "$result" = success ] || { echo "::error::CI for $GITHUB_SHA: ${result:-not finished}. Wait until it is green, then run this again."; exit 1; }
+
+  linux:
+    needs: check
+    # an old system on purpose: a program built on a newer one does not start on older ones
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: System dependencies
         run: |
@@ -53,10 +69,6 @@ jobs:
         with:
           toolchain: stable
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: engine
-
       - name: Build
         working-directory: engine
         run: cargo build --release --locked
@@ -64,7 +76,7 @@ jobs:
       - name: Tag matches Cargo versions
         working-directory: engine
         run: |
-          ver="${{ steps.ver.outputs.version }}"
+          ver="${{ needs.check.outputs.version }}"
           cargo metadata --no-deps --format-version 1 --locked | python3 -c '
           import json, sys
           ver = sys.argv[1]
@@ -75,9 +87,8 @@ jobs:
           ' "$ver"
 
       - name: Package
-        id: pkg
         run: |
-          tag="${{ steps.ver.outputs.tag }}"
+          tag="${{ needs.check.outputs.tag }}"
           name="dynb-${tag}-linux-x86_64"
           root="dist/dynb"
           # same layout as the repo, so run.sh/ctl.sh find the binaries unchanged
@@ -96,22 +107,21 @@ jobs:
           echo "$tag" > "$root/VERSION"
           tar -C dist -czf "$name.tar.gz" dynb
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      - name: Publish release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+      - name: Pretend graphics device
+        run: sudo modprobe vgem
+
+      - name: The packaged program works on every system
+        run: DYNB_BIN=dist/dynb/engine/target/release/dynb engine/tools/test_systems.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: dynb ${{ steps.ver.outputs.tag }}
-          body_path: notes.md
-          prerelease: ${{ steps.ver.outputs.prerelease }}
-          files: |
-            ${{ steps.pkg.outputs.name }}.tar.gz
-            ${{ steps.pkg.outputs.name }}.tar.gz.sha256
+          name: linux
+          path: dynb-*-linux-x86_64.tar.gz*
+          if-no-files-found: error
 
-  # after the release job: it checked the tag's signature and version, and made the release
   windows:
-    needs: release
+    needs: check
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -120,21 +130,71 @@ jobs:
         with:
           toolchain: stable
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: engine
-
       - name: Build
         working-directory: engine
         run: cargo build --release --locked --workspace
 
-      - name: Package
-        run: python packaging/windows/pack.py "${{ github.ref_name }}"
+      - name: Tests
+        working-directory: engine
+        run: cargo test --release --locked --workspace
 
-      - name: Attach the Windows zip
+      - name: Package
+        run: python packaging/windows/pack.py "${{ needs.check.outputs.tag }}"
+
+      - name: The packaged program starts
+        shell: bash
+        run: |
+          unzip -q dynb-*-windows-x86_64.zip -d unpacked
+          [ "$(unpacked/dynb/dynb.exe --version | tr -d '\r')" = "dynb ${{ needs.check.outputs.version }}" ]
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dynb-*-windows-x86_64.zip*
+          if-no-files-found: error
+
+  # only when everything above passed
+  draft:
+    needs: [check, linux, windows]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Release notes from CHANGELOG
+        run: |
+          ver="${{ needs.check.outputs.version }}"
+          awk -v v="$ver" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { exit }
+            on { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          [ -s notes.md ] || { echo "::error file=CHANGELOG.md::no section for [$ver]"; exit 1; }
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+
+      # lets anyone check that a file was built here from this commit: gh attestation verify
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            files/*.tar.gz
+            files/*.zip
+
+      - name: Draft release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          tag_name: ${{ github.ref_name }}
-          files: |
-            dynb-${{ github.ref_name }}-windows-x86_64.zip
-            dynb-${{ github.ref_name }}-windows-x86_64.zip.sha256
+          tag_name: ${{ needs.check.outputs.tag }}
+          name: dynb ${{ needs.check.outputs.tag }}
+          body_path: notes.md
+          draft: true
+          prerelease: ${{ needs.check.outputs.prerelease }}
+          fail_on_unmatched_files: true
+          files: files/*

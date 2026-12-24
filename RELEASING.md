@@ -17,26 +17,22 @@ To change the key, add the new public key as a second line in `RELEASE_KEYS`, sh
 
 CI runs an install, remove and update test on every push to `main`. It compiles, so locally it only runs when asked: `DYNB_INSTALL_TEST=1 python3 -m unittest discover -v -s engine/tools -p test_install.py`.
 
-CI also starts DynB on every system in `engine/tools/systems.json` and checks that each background shows on the screen. The same command runs on any PC with Docker: `engine/tools/test_systems.py`. To add a system, add an entry to that list. CI skips Hyprland, which needs a real graphics device. Before a release, wait for a green CI and run the command once on a PC.
+CI also looks for known security holes in the libraries (`cargo audit`) and starts DynB on every system in `engine/tools/systems.json` and checks that each background shows on the screen. The same command runs on any PC with Docker: `engine/tools/test_systems.py`. To add a system, add an entry to that list. CI skips Hyprland, which needs a real graphics device; `publish.sh` tests it on your PC.
+
+Nothing is public until every check has passed. A failed check means no release: fix it on `main` and start again with a new version.
 
 1. If not done yet on `main`, bump `version` in `engine/Cargo.toml` (crate `dynb`) and `engine/store/Cargo.toml` (crate `dynb-store`) to the same `X.Y.Z`. Run `cargo build` in `engine/` so `Cargo.lock` follows.
 2. In `CHANGELOG.md`, move the `[Unreleased]` items into a new `## [X.Y.Z] - YYYY-MM-DD` section and update the compare links at the bottom.
-3. Commit on `main`: `git commit -am "Release vX.Y.Z"`.
-4. Tag and push:
+3. Commit and push `main`: `git commit -am "Release vX.Y.Z" && git push origin main`. Wait until CI is green.
+4. Rehearse: `gh workflow run release.yml --ref main`. It builds the release files and tests them, and publishes nothing. Wait until it is green.
+5. Tag and push:
    ```sh
    git tag -s vX.Y.Z -m "vX.Y.Z"
    engine/hyprland/ctl.sh verify vX.Y.Z    # prints the commit when the signature is good
-   git push origin main vX.Y.Z
+   git push origin vX.Y.Z
    ```
-5. `.github/workflows/release.yml` runs on the tag: checks the tag signature and that the tag matches the Cargo versions, builds, packages `dynb-vX.Y.Z-linux-x86_64.tar.gz` and publishes the GitHub Release with the notes from that CHANGELOG section. A second job then builds on Windows and attaches `dynb-vX.Y.Z-windows-x86_64.zip` (packed by `packaging/windows/pack.py`); if it fails, the release is out without the zip until you re-run that job. The zip is not signed.
-
-6. Sign the tarball. Prebuilt installs are not offered the release until its `.sig` is there:
-   ```sh
-   f=dynb-vX.Y.Z-linux-x86_64.tar.gz
-   curl -fLO https://github.com/Ftoy99/dynb/releases/download/vX.Y.Z/$f
-   ssh-keygen -Y sign -n dynb-release -f ~/.ssh/dynb_release_signing $f
-   gh release upload vX.Y.Z $f.sig    # or attach it on the release page
-   ```
+6. `.github/workflows/release.yml` runs on the tag. It checks the tag signature, that CI passed for this commit and that the tag matches the Cargo versions. It builds the Linux and Windows files, starts the packaged Linux program on every system, and starts the packaged Windows program once. Only then it records where the files were built (a GitHub attestation) and makes a draft release, which nobody else can see. The zip is not signed.
+7. Publish: `engine/tools/publish.sh vX.Y.Z`. It downloads the draft's files, checks that GitHub built them from this tag, tests the Linux one on every system on your PC, signs it, and makes the release public. It stops at the first problem.
 
 A tag with a suffix (`v1.1.0-rc.1`) is published as a prerelease; installed apps ignore it.
 

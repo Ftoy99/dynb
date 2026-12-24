@@ -38,6 +38,8 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 
 ## Where it runs
 
+Latest result: [![Tests on every system](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml?query=branch%3Amain)
+
 | | Status |
 |---|---|
 | **Hyprland** (Arch Linux) | Works, used every day and tested automatically |
@@ -49,7 +51,7 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 | **Other Wayland desktops with `wlr-layer-shell`** (niri, COSMIC) | Should work, not tested |
 | **GNOME, X11 desktops** (Cinnamon, XFCE) | Not yet |
 
-"Tested automatically" means that DynB is started there and each background has to show on the screen. This runs on every change (Hyprland: before a release, on a PC with a graphics card). Run it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
+"Tested automatically" means that DynB is started there and each background has to show on the screen. This runs on every change (Hyprland: before a release, on a PC with a graphics card), and a release is only published when the files people download pass on every one of these systems. Run it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
 
 ## Backgrounds
 

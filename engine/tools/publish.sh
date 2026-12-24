@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Make a draft release public: engine/tools/publish.sh vX.Y.Z
+# release.yml built and tested the files. This tests the same Linux file here too, on every
+# system (also Hyprland, which GitHub cannot run), signs it, and only then publishes.
+# Stops at the first problem; the draft then stays private. Needs gh, Docker, python3 and the release key.
+set -euo pipefail
+tag=${1:?usage: publish.sh vX.Y.Z}
+repo=Ftoy99/dynb key=${DYNB_RELEASE_KEY:-$HOME/.ssh/dynb_release_signing}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+f=dynb-$tag-linux-x86_64.tar.gz zip=dynb-$tag-windows-x86_64.zip
+[ "$(gh release view "$tag" -R "$repo" --json isDraft -q .isDraft)" = true ] || { echo "$tag is not a draft release"; exit 1; }
+[ "$(git -C "$root" rev-parse HEAD)" = "$("$root/engine/hyprland/ctl.sh" verify "$tag")" ] || { echo "check out $tag first"; exit 1; }
+[ -z "$(git -C "$root" status --porcelain)" ] || { echo "there are uncommitted changes"; exit 1; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+gh release download "$tag" -R "$repo" -D "$tmp"
+cd "$tmp"
+sha256sum -c "$f.sha256" "$zip.sha256"
+for file in "$f" "$zip"; do  # built by our release workflow, from this tag and commit
+  gh attestation verify "$file" -R "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-ref "refs/tags/$tag" --source-digest "$(git -C "$root" rev-parse HEAD)" >/dev/null
+done
+tar -xzf "$f"
+[ "$(cat dynb/VERSION)" = "$tag" ]
+DYNB_BIN=dynb/engine/target/release/dynb "$root/engine/tools/test_systems.py"
+ssh-keygen -q -Y sign -n dynb-release -f "$key" "$f"
+gh release upload "$tag" "$f.sig" -R "$repo" --clobber
+gh release edit "$tag" -R "$repo" --draft=false
+echo "$tag is public"

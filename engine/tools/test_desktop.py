@@ -74,7 +74,7 @@ def inside(tmp):
         for _ in range(8):  # a slow computer needs a moment longer
             time.sleep(1)
             seen[name] = colours() if dynb.poll() is None else 0
-            if seen[name] >= PICTURE:
+            if seen[name] >= PICTURE or dynb.poll() is not None:
                 break
         old = dynb
     if dynb.poll() is None:
