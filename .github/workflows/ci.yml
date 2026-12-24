@@ -133,3 +133,9 @@ jobs:
           name: dynb-windows-x86_64
           path: dynb-dev-windows-x86_64.zip
           if-no-files-found: error
+
+  windows-desktop:
+    needs: windows
+    uses: ./.github/workflows/windows.yml
+    with:
+      artifact: dynb-windows-x86_64
