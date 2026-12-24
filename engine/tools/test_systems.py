@@ -15,7 +15,7 @@ them; DYNB_BIN=path tests a ready one instead. The first run downloads the image
 a graphics device to exist (/dev/dri), even a pretend one; Hyprland needs a real one, and what runs inside
 KDE like it (niri, cosmic-comp) is only tried with a real one.
 """
-import json, os, pathlib, subprocess, sys, tempfile, time
+import json, os, pathlib, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 from test_desktop import NESTED  # desktops that run inside KDE
@@ -60,8 +60,8 @@ def test(system, program, logs):
                 tag, "python3", "-m", "unittest", "discover", "-v", "-s", "/dynb/engine/tools", "-p", "test_desktop.py", log=log)
     print(f"{'ok    ' if ok else 'FAILED'}  {system['name']} ({system['desktop'].split()[0]}), {time.monotonic() - start:.0f} s", flush=True)
     if not ok:
-        lines = log.read_text().splitlines()
-        why = [line for line in lines[:-25] if line.startswith(("AssertionError", "waited"))]
+        lines = list(dict.fromkeys(log.read_text().splitlines()))  # each once: DynB says the same at every start
+        why = [line for line in lines[:-25] if re.match(r'waited|[\w.]*(Error|Expired|Exception): |  File "/dynb', line)]
         print("        " + "\n        ".join(why + lines[-25:]), flush=True)
     return ok
 
