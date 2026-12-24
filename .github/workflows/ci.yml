@@ -85,8 +85,8 @@ jobs:
       # KDE needs a graphics device to exist: this one is pretend
       - name: Pretend graphics device
         run: |
-          sudo apt-get install -y "linux-modules-extra-$(uname -r)"
-          sudo modprobe vgem
+          find "/lib/modules/$(uname -r)" -name 'vgem*' -o -name 'vkms*'
+          sudo modprobe vgem || { sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vgem; }
           ls -l /dev/dri
 
       - name: Test on every system
