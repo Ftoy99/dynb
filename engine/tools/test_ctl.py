@@ -262,20 +262,36 @@ printf '#!/bin/sh\\necho "dynb built"\\n' > "$CARGO_TARGET_DIR/release/dynb"; ch
         self.git("add", "engine", *(["backgrounds"] if (self.repo / "backgrounds/opal").exists() else []))
         self.git("commit", "-q", "--allow-empty", "-m", tag)
         self.git("tag", "-s", "-m", tag, tag)
+        self.package(tag, signer or key, version=version)
+        self.bin = self.tmp / "target/release/dynb"
+        self.store = self.tmp / "target/release/dynb-store"
+
+    def package(self, tag, signer, version=None, inside=None, extra=""):
+        """offer the Linux download of `tag`; `inside` is the VERSION in it, `version` what it says"""
         new = self.tmp / f"new-{tag}/dynb"
+        shutil.rmtree(new, ignore_errors=True)
         (new / "engine/target/release").mkdir(parents=True)
-        (new / "VERSION").write_text(f"{tag}\n")
+        (new / "VERSION").write_text(f"{inside or tag}\n")
         for name in ("dynb", "dynb-store"):
             path = new / "engine/target/release" / name
-            path.write_text(self.program(version or tag[1:]))
+            path.write_text(self.program(version or tag[1:], extra))
             path.chmod(0o755)
             os.utime(path, (1, 1))  # built long before this checkout
         self.tar = self.serve / f"dynb-{tag}-linux-{os.uname().machine}.tar.gz"
         run("tar", "-C", new.parent, "-czf", self.tar, "dynb")
         pathlib.Path(f"{self.tar}.sig").unlink(missing_ok=True)
-        run("ssh-keygen", "-q", "-Y", "sign", "-n", "dynb-release", "-f", signer or key, self.tar)
-        self.bin = self.tmp / "target/release/dynb"
-        self.store = self.tmp / "target/release/dynb-store"
+        run("ssh-keygen", "-q", "-Y", "sign", "-n", "dynb-release", "-f", signer, self.tar)
+
+    def plant(self):
+        """put an unsigned download into the cache, with no signature beside it"""
+        good = self.tar
+        data, sig = good.read_bytes(), pathlib.Path(f"{good}.sig").read_bytes()
+        self.package("v1.0.0", self.key("evil"), extra="# evil\n")
+        (self.cache / "download").mkdir(parents=True, exist_ok=True)
+        shutil.copy(self.tar, self.cache / "download" / good.name)
+        (self.cache / "download" / f"{good.name}.sig").unlink(missing_ok=True)
+        good.write_bytes(data)
+        pathlib.Path(f"{good}.sig").write_bytes(sig)
 
     def calls(self, name):
         path = self.tmp / f"{name}.args"
@@ -402,6 +418,131 @@ printf '#!/bin/sh\\necho "dynb built"\\n' > "$CARGO_TARGET_DIR/release/dynb"; ch
         self.assertEqual(self.bin.read_text(), self.program("1.0.0"))
         self.ctl("build", "--if-stale")
         self.assertCompiled()
+
+    def test_a_cached_download_without_signature_is_not_used(self):
+        for what in ("offline", "online"):
+            with self.subTest(what):
+                self.tearDown()
+                self.setUp()
+                self.release()
+                self.plant()
+                if what == "offline":
+                    self.stub("curl", "exit 7")
+                self.ctl("build")
+                self.assertNotIn("evil", self.bin.read_text())
+
+    def test_the_updater_does_not_use_it_either(self):
+        self.prebuilt()
+        key = self.key("key")
+        self.trust(key)
+        self.package("v2.0.0", self.key("evil"))
+        (self.cache / "download").mkdir(parents=True)
+        shutil.copy(self.tar, self.cache / "download")
+        self.tar.unlink()
+        pathlib.Path(f"{self.tar}.sig").unlink()
+        self.assertNotEqual(self.ctl("update", ok=False).returncode, 0)
+        self.assertEqual((self.repo / "VERSION").read_text(), "v1.0.0\n")
+
+    def test_a_changed_cache_is_fetched_again(self):
+        self.release()
+        self.ctl("build")
+        self.calls("curl")
+        with (self.cache / "download" / self.tar.name).open("ab") as f:
+            f.write(b"changed")
+        self.bin.unlink()
+        self.ctl("build")
+        self.assertFetched()
+        self.assertTrue(self.calls("curl"))
+
+    def test_another_version_inside_is_refused(self):
+        self.release()
+        self.package("v1.0.0", self.tmp / "key", inside="v0.9.0")
+        self.ctl("build")
+        self.assertCompiled()
+
+    def test_only_a_signed_tag_is_taken_for_a_release(self):
+        def sign(key):
+            self.git("config", "user.signingkey", str(key))
+            self.git("tag", "-f", "-s", "-m", "v1.0.0", "v1.0.0")
+
+        for what, retag in (("lightweight", lambda: self.git("tag", "-f", "v1.0.0")),
+                            ("unsigned", lambda: self.git("tag", "-f", "-a", "-m", "v1.0.0", "v1.0.0")),
+                            ("wrong key", lambda: sign(self.key("other")))):
+            with self.subTest(what):
+                self.tearDown()
+                self.setUp()
+                self.release()
+                self.git("commit", "-q", "--allow-empty", "-m", "mine")
+                retag()
+                self.ctl("build")
+                self.assertEqual(self.calls("curl"), [])
+                self.assertCompiled()
+
+    def test_login_waits_briefly(self):
+        self.release()
+        self.ctl("build", "--start")
+        sig, tar = self.calls("curl")
+        self.assertIn("--max-time 10 ", sig)
+        self.assertIn("--max-time 20 ", tar)
+
+    def test_compile_always_also_after_a_download(self):
+        self.release()
+        self.ctl("build")
+        self.settings("COMPILE=always\n")
+        self.ctl("build", "--if-stale")
+        self.assertCompiled()
+        self.ctl("build", "--if-stale")
+        self.assertEqual(self.calls("cargo"), [])
+
+    def test_hidden_local_files_are_compiled(self):
+        for hidden in ("backgrounds/mine/manifest.json", "engine/src/mine.rs"):
+            with self.subTest(hidden):
+                self.tearDown()
+                self.setUp()
+                self.release()
+                (self.repo / ".git/info/exclude").write_text("mine*\n")
+                (self.repo / hidden).parent.mkdir(parents=True, exist_ok=True)
+                (self.repo / hidden).write_text("{}")
+                self.ctl("build")
+                self.assertCompiled()
+
+    def test_a_wrong_download_is_not_kept(self):
+        self.release()
+        self.package("v1.0.0", self.tmp / "key", version="0.9.0")
+        self.ctl("build")
+        self.assertEqual(list((self.cache / "download").glob("*")), [])
+        # not fetched again for every build on this PC ...
+        self.calls("curl")
+        self.ctl("build")
+        self.assertEqual(self.calls("curl"), [])
+        # ... but a week later the re-uploaded one arrives
+        self.package("v1.0.0", self.tmp / "key")
+        old = time.time() - 8 * 86400
+        for mark in self.cache.glob("unfit*"):
+            os.utime(mark, (old, old))
+        self.calls("cargo")
+        self.ctl("build")
+        self.assertFetched()
+
+    def test_a_reuploaded_download_updates(self):
+        self.prebuilt()
+        key = self.key("key")
+        self.trust(key)
+        self.package("v2.0.0", key, inside="v1.9.0")
+        self.assertNotEqual(self.ctl("update", ok=False).returncode, 0)
+        # automatic mode waits a week
+        self.assertTrue((self.cache / "refused.week").exists())
+        self.package("v2.0.0", key)
+        self.ctl("update")
+        self.assertEqual((self.repo / "VERSION").read_text(), "v2.0.0\n")
+
+    def test_no_network_and_no_rust_refuses_nothing(self):
+        self.release()
+        self.git("checkout", "-q", "--detach", "v1.0.0")
+        self.stub("cargo", "exit 127")
+        self.stub("curl", f'''case "$*" in */releases/latest) while [ "$1" != -o ]; do shift; done; echo '{{"tag_name": "v1.0.0"}}' > "$2"; printf 200 ;; *) exit 28 ;; esac''')
+        self.assertNotEqual(self.ctl("update", ok=False).returncode, 0)
+        self.assertFalse((self.cache / "refused").exists())
 
 
 if __name__ == "__main__":

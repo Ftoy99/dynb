@@ -64,7 +64,11 @@ toggle_pause() { pkill -USR1 -x dynb; }
 # ---- build ----
 # the release programs put here for the commit now checked out, nothing changed since
 ready_mark() { echo "$(git -C "$repo" rev-parse HEAD 2>/dev/null) $(stat -c '%i.%s.%Y' "$bin" 2>/dev/null)"; }
-clean() { [ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- engine backgrounds 2>/dev/null)" ]; }
+# (ls-files without exclude rules: .git/info/exclude or a global one must not hide a local file)
+clean() {
+  [ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- engine backgrounds 2>/dev/null)" ] &&
+    [ -z "$(git -C "$repo" ls-files --others -- backgrounds engine/src engine/store engine/.cargo engine/build.rs engine/Cargo.toml engine/Cargo.lock 2>/dev/null)" ]
+}
 # they have every background built in: a newly checked out one needs nothing
 is_ready() { [ -f "$bin.ready" ] && [ "$(cat "$bin.ready")" = "$(ready_mark)" ] && clean; }
 # the release tag whose programs are the same as what would be built here; fails: build
@@ -78,6 +82,8 @@ ready_tag() {
 # Put the release's programs in place of a build. 1: build, 4: GitHub not reached.
 fetch_ready() (
   tag=$(ready_tag) || exit 1
+  # found wrong or not starting here: look again in a week
+  [ -z "$(find "$cache/unfit-$tag" -mtime -7 2>/dev/null)" ] || exit 1
   mkdir -p "$target/release" || exit 1
   # left by a cut one
   find "$target/release" -maxdepth 1 -name '.ready.*' -mmin +60 -exec rm -rf {} + 2>/dev/null
@@ -86,7 +92,8 @@ fetch_ready() (
   get_release "$tag" "$tmp"
   case $? in
     0) ;;
-    2) note "$why, so DynB is built from source instead"; exit 1 ;;
+    2) touch "$cache/unfit-$tag"; note "$why, so DynB is built from source instead"; exit 1 ;;
+    3) touch "$cache/unfit-$tag"; echo "no ready program: $why"; exit 1 ;;
     4) echo "no ready program: $why"; exit 4 ;;
     *) echo "no ready program: $why"; exit 1 ;;
   esac
@@ -100,7 +107,8 @@ fetch_ready() (
 )
 stale() {
   [ -x "$bin" ] || return 0
-  is_ready && return 1
+  # fetched ones are stale only for who wants their own build
+  if is_ready; then [ "$COMPILE" = always ]; return; fi
   [ -n "$(find "$engine/src" "$engine/store/src" "$engine/build.rs" "$engine/Cargo.toml" "$engine/store/Cargo.toml" -newer "$bin" -print -quit 2>/dev/null)" ] && return 0
   # any background folder added/removed/changed (previews and docs do not count)
   [ -n "$(find "$bgdir" \( -name preview.png -o -name index.json -o -name README.md \) -prune -o -newer "$bin" -print -quit 2>/dev/null)" ]
@@ -113,19 +121,21 @@ build() {
   if is_sparse && tracked "$DEFAULT_BG" && ! present "$DEFAULT_BG"; then apply_sparse; fi
   case "$1" in
     --if-stale | --start) stale || return 0 ;;
-    *) is_ready && return 0 ;;
+    *) is_ready && ! stale && return 0 ;;
   esac
   # at login (run.sh) a download may not take long
   [ "$1" = --start ] && local DL_SIG=10 DL_MAX=20
+  net_failed=
   fetch_ready
   case $? in
     0) return 0 ;;
-    4) [ "$1" = --start ] && "$bin" --version >/dev/null 2>&1 && { echo "starting the program already here"; return 0; } ;;
+    4) net_failed=1
+       [ "$1" = --start ] && "$bin" --version >/dev/null 2>&1 && { echo "starting the program already here"; return 0; } ;;
   esac
   echo "building (log: $rt/build.log)..."
   : > "$cache/unbuilt" # until a build succeeds
   if (cd "$engine" && CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then
-    rm -f "$cache/unbuilt"; touch "$bin"; return 0
+    rm -f "$cache/unbuilt" "$bin.ready"; touch "$bin"; return 0
   fi
   # a half-finished build may have written the program: keep it stale, so it is built again
   [ -f "$bin" ] && touch -d @0 "$bin"
@@ -397,34 +407,43 @@ pull_source() {
 }
 tarball() { echo "dynb-$1-linux-$(uname -m).tar.gz"; }
 # get_release TAG DIR: unpack into DIR/dynb the Linux download of TAG, if it is signed with a
-# release key, is that version and starts here. The download is kept, so it is fetched once.
-# Sets why. 1 could not get or check it, 2 the release itself is wrong, 3 it does not start
-# here, 4 GitHub not reached.
+# release key, is that version and starts here. A download that passes is kept, so it is
+# fetched once. Sets why. 1 could not get or check it, 2 the release itself is wrong, 3 it
+# does not start here, 4 GitHub not reached.
 get_release() {
-  local tag="$1" dir="$2" f v keep="$cache/download"
+  local tag="$1" dir="$2" f v rc cached=1 keep="$cache/download"
   f=$(tarball "$tag")
   command -v ssh-keygen >/dev/null || { why="ssh-keygen not found, install openssh"; return 1; }
-  if cp "$keep/$f" "$dir/tar" 2>/dev/null && cp "$keep/$f.sig" "$dir/sig" 2>/dev/null; then
-    signed dynb-release "$dir/sig" < "$dir/tar"
-    # a damaged copy: fetch it again
-    case $? in 0) ;; 1) rm -f "$keep/$f" ;; *) why="cannot check the signature of $tag"; return 1 ;; esac
-  fi
-  if [ ! -f "$keep/$f" ]; then
-    echo "downloading $tag..."
-    # curl: 22 is an answer from GitHub (no such file), anything else is the network
-    curl -fsSL --max-time "${DL_SIG:-30}" -o "$dir/sig" "$DOWNLOADS/$tag/$f.sig" \
-      || { [ $? = 22 ] && { why="$tag has no signed download yet"; return 1; }; why="$tag: GitHub not reached"; return 4; }
-    curl -fsSL --max-time "${DL_MAX:-900}" -o "$dir/tar" "$DOWNLOADS/$tag/$f" || { why="the download stopped"; return 4; }
-    signed dynb-release "$dir/sig" < "$dir/tar"
-    case $? in 0) ;; 1) why="$tag is not signed with the DynB release key"; return 2 ;; *) why="cannot check the signature of $tag"; return 1 ;; esac
-    mkdir -p "$keep" && rm -f "$keep"/* && cp "$dir/sig" "$keep/$f.sig" && cp "$dir/tar" "$keep/$f.part" && mv "$keep/$f.part" "$keep/$f"
-  fi
+  cp "$keep/$f" "$dir/tar" 2>/dev/null && cp "$keep/$f.sig" "$dir/sig" 2>/dev/null || cached=
+  while :; do
+    if [ -z "$cached" ]; then
+      echo "downloading $tag..."
+      # curl: 22 is an answer from GitHub (no such file), anything else is the network
+      curl -fsSL --max-time "${DL_SIG:-30}" -o "$dir/sig" "$DOWNLOADS/$tag/$f.sig" \
+        || { [ $? = 22 ] && { why="$tag has no signed download yet"; return 1; }; why="$tag: GitHub not reached"; return 4; }
+      curl -fsSL --max-time "${DL_MAX:-900}" -o "$dir/tar" "$DOWNLOADS/$tag/$f" || { why="the download stopped"; return 4; }
+    fi
+    signed dynb-release "$dir/sig" < "$dir/tar"; rc=$?
+    [ $rc = 1 ] && [ -n "$cached" ] || break
+    cached= # a damaged copy: fetch it again
+  done
+  # nothing is unpacked unless the very files here were just found signed
+  case $rc in
+    0) ;;
+    1) why="$tag is not signed with the DynB release key"; return 2 ;;
+    *) why="cannot check the signature of $tag"; return 1 ;;
+  esac
+  # kept again only when all is well: a fixed re-upload of the same tag must be able to arrive
+  rm -f "$keep"/*
   tar -xzf "$dir/tar" --no-same-owner -C "$dir" || { why="cannot unpack $tag"; return 1; }
   # an old signed file cannot be passed off as a newer version
   [ "$(cat "$dir/dynb/VERSION")" = "$tag" ] || { why="the download is not $tag"; return 2; }
   # not starting may be this PC's fault (a missing library), another version number is the release's
   v=$("$dir/dynb/engine/target/release/dynb" --version 2>/dev/null) || { why="$tag does not run on this system"; return 3; }
   [ "$v" = "dynb ${tag#v}" ] || { why="the download is not $tag"; return 2; }
+  # the tarball under its name last: half a pair is not used
+  mkdir -p "$keep" && cp "$dir/sig" "$keep/$f.sig" && cp "$dir/tar" "$keep/part" && mv "$keep/part" "$keep/$f"
+  return 0
 }
 # Release tarball install: download the next one, check its signature and that it runs here,
 # then put its files over this copy. Until that last step nothing is changed.
@@ -432,7 +451,6 @@ get_release() {
 update_prebuilt() (
   cur=$(local_version); tag=$(latest_tag)
   fail() { note "Update failed: $1. Nothing was changed." >&2; exit 1; }
-  reject() { refused "$tag"; fail "$1"; }
   [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || fail "no release found (offline?)"
   newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; exit 2; }
   # next to the files it replaces, so they can be linked into place
@@ -441,8 +459,7 @@ update_prebuilt() (
   get_release "$tag" "$tmp"
   case $? in
     0) ;;
-    2) reject "$why" ;;
-    3) refused_week "$tag"; fail "$why" ;;
+    2 | 3) refused_week "$tag"; fail "$why" ;;
     *) fail "$why" ;;
   esac
   new="$tmp/dynb"
@@ -464,7 +481,8 @@ update() {
   pkg_only
   pull_source
   case $? in 1) return 1 ;; 2) [ "$CHANNEL" = main ] || stale || return 0 ;; esac
-  build || { refused "v$(local_version)"; note "Updated, but the build failed: see $rt/build.log" >&2; return 1; }
+  # without the download there was no second way: that is not the release's fault
+  build || { [ -n "$net_failed" ] || refused "v$(local_version)"; note "Updated, but the build failed: see $rt/build.log" >&2; return 1; }
   note "DynB updated to v$(local_version)"
   restart_if_running
 }
