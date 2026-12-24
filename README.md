@@ -106,6 +106,18 @@ end)
 
 Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/releases/latest) as `dynb-vX.Y.Z-linux-x86_64.tar.gz`. `tar -xzf dynb-vX.Y.Z-linux-x86_64.tar.gz -C ~` gives `~/dynb` with the same layout as the repo, ready to run (no Rust needed). It starts with Koi Pond; installing another from the store is instant. It updates itself like the source install, by downloading the next signed release instead of building it. (v1.0.0 cannot: download once by hand.)
 
+### Windows (new)
+
+DynB now runs on Windows 10 and 11 (64-bit). This is a first version and has had much less use than the Linux one.
+
+1. Download `dynb-vX.Y.Z-windows-x86_64.zip` from the [latest release](https://github.com/Ftoy99/dynb/releases/latest). Releases up to v1.2.1 don't have it.
+2. Unzip it to a folder you will keep.
+3. Run `dynb.exe`. The wallpaper appears behind your desktop icons, with an icon in the tray.
+
+The program isn't signed, so Windows may warn you before it runs: choose **More info**, then **Run anyway**. To have it start when you sign in, tick **Start with Windows** in the DynB window.
+
+All backgrounds come in the zip. What this version can't do yet: install single backgrounds, update itself, or run the benchmark. When the window shows an update, quit DynB from the tray and unzip the new version over the old folder. Settings are kept in `%APPDATA%\dynb\settings`.
+
 ### Installation prompt with AI assistant
 
 Paste this into a coding agent running on the machine:
