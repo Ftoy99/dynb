@@ -48,6 +48,6 @@ default-members = [".", "store"]
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = true
 panic = "abort"
