@@ -81,6 +81,17 @@ class Repo(unittest.TestCase):
         items = data if isinstance(data, list) else data["backgrounds"]
         self.assertEqual({b["id"]: b["version"] for b in items}, {m["id"]: m["version"] for m in manifests}, "run ctl.sh index")
 
+    def test_readme_says_tested_only_for_tested_systems(self):
+        page = (ROOT / "README.md").read_text()
+        green = page[page.index("tested automatically</th>"):page.index("🟡")]
+        said = set()
+        for desktops, systems in re.findall(r"<tr><td>(.*?)</td><td>(.*?)</td></tr>", green):
+            alts = [re.findall(r'alt="([^"]+)"', cell) for cell in (desktops, systems)]
+            said |= {f"{s} {d}" for d in alts[0] for s in alts[1]}
+        short = {re.sub("KDE Plasma$", "KDE", re.sub("^Arch Linux", "Arch", s)) for s in said}
+        tested = {s["name"] for s in json.loads((ROOT / "engine/tools/systems.json").read_text())}
+        self.assertEqual(short, tested, "the green part of README's \"Where it runs\" and systems.json must name the same systems")
+
     def test_windows_zip_has_every_background(self):
         spec = importlib.util.spec_from_file_location("pack", ROOT / "packaging/windows/pack.py")
         pack = importlib.util.module_from_spec(spec)

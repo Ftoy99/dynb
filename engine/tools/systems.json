@@ -38,5 +38,13 @@
   {
     "name": "Arch river", "image": "archlinux:latest", "desktop": "river",
     "setup": "pacman -Syu --noconfirm --needed python dbus river-classic grim mesa libglvnd wayland fontconfig"
+  },
+  {
+    "name": "Arch niri", "image": "archlinux:latest", "desktop": "niri",
+    "setup": "pacman -Syu --noconfirm --needed python dbus niri kwin grim mesa libglvnd wayland fontconfig"
+  },
+  {
+    "name": "Arch COSMIC", "image": "archlinux:latest", "desktop": "cosmic-comp",
+    "setup": "pacman -Syu --noconfirm --needed python dbus cosmic-comp kwin grim mesa libglvnd wayland fontconfig"
   }
 ]

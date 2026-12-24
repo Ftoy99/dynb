@@ -2,8 +2,8 @@
 
     DYNB_DESKTOP_TEST=kwin python3 -m unittest discover -v -s engine/tools -p test_desktop.py
 
-DYNB_DESKTOP_TEST is `kwin` (KDE Plasma; needs python3-gobject), `hyprland` (needs grim and
-kwin: it cannot start without a screen, so it runs inside an invisible KDE), or the command
+DYNB_DESKTOP_TEST is `kwin` (KDE Plasma; needs python3-gobject), `hyprland`, `niri` or `cosmic-comp` (need grim and
+kwin: they cannot start without a screen, so they run inside an invisible KDE), or the command
 that starts any desktop made with wlroots, such as `labwc` (needs grim).
 On Sway it also plugs in, turns, resizes and unplugs screens (screens() below).
 test_systems.py runs it on every system in systems.json. DYNB_BIN picks the program, default engine/target/release/dynb. A starting DynB stops
@@ -18,7 +18,12 @@ BIN = pathlib.Path(os.environ.get("DYNB_BIN", ROOT / "engine/target/release/dynb
 KWIN = ["kwin_wayland", "--virtual", "--width", "1280", "--height", "720", "--no-lockscreen", "--socket", "wl-test"]
 PICTURE = 500  # colours: an empty desktop has a few, every background more than 1000
 STORE = 25  # percent of the screen its window has to cover
-PLAIN = "hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true } })\n"
+# these cannot start without a screen, so they run inside an invisible KDE: (command, config file, settings that keep them plain)
+NESTED = {
+    "hyprland": (["Hyprland", "-c"], "hyprland.lua", "hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true } })\n"),
+    "niri": (["niri", "-c"], "niri.kdl", "hotkey-overlay { skip-at-startup; }\n"),
+    "cosmic-comp": (["cosmic-comp"], None, None),
+}
 
 
 def wait(what, check, secs=90):
@@ -132,13 +137,16 @@ def inside(tmp):
     run_dir = pathlib.Path(os.environ["XDG_RUNTIME_DIR"])
     log = open(tmp / "desktop.log", "w")
     socket = lambda pattern: wait("the desktop", lambda: next((p for p in run_dir.glob(pattern) if p.is_socket()), None)).name
-    inner = DESKTOP in ("kwin", "hyprland")
+    inner = DESKTOP == "kwin" or DESKTOP in NESTED
     subprocess.Popen(KWIN if inner else shlex.split(DESKTOP), stdout=log, stderr=log)
     os.environ["WAYLAND_DISPLAY"] = socket("wl-test" if inner else "wayland-*")
-    if DESKTOP == "hyprland":
-        (tmp / "hyprland.lua").write_text(PLAIN)
+    if DESKTOP in NESTED:
+        command, config, plain = NESTED[DESKTOP]
+        if config:
+            (tmp / config).write_text(plain)
+            command = [*command, tmp / config]
         time.sleep(1)
-        subprocess.Popen(["Hyprland", "-c", tmp / "hyprland.lua"], stdout=log, stderr=log)
+        subprocess.Popen(command, stdout=log, stderr=log)
         os.environ["WAYLAND_DISPLAY"] = socket("wayland-*")
         time.sleep(8)  # its start-up message goes away
     time.sleep(2)

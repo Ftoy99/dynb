@@ -17,7 +17,7 @@ To change the key, add the new public key as a second line in `RELEASE_KEYS`, sh
 
 CI runs an install, remove and update test on every push to `main`. It compiles, so locally it only runs when asked: `DYNB_INSTALL_TEST=1 python3 -m unittest discover -v -s engine/tools -p test_install.py`.
 
-CI also looks for known security holes in the libraries (`cargo audit`) and starts DynB on every system in `engine/tools/systems.json` and checks that each background and the store show on the screen. The same command runs on any PC with Docker: `engine/tools/test_systems.py`. To add a system, add an entry to that list. CI skips Hyprland, which needs a real graphics device; `publish.sh` tests it on your PC.
+CI also looks for known security holes in the libraries (`cargo audit`) and starts DynB on every system in `engine/tools/systems.json` and checks that each background and the store show on the screen. The same command runs on any PC with Docker: `engine/tools/test_systems.py`. To add a system, add an entry to that list. CI skips Hyprland, which needs a real graphics device, and niri and COSMIC, which run inside KDE the same way; `publish.sh` tests them on your PC.
 
 Nothing is public until every check has passed. A failed check means no release. If the code has to change, fix it on `main` and start again with a new version; if only GitHub had a problem, re-run the failed job.
 

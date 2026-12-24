@@ -7,15 +7,18 @@
     engine/tools/test_systems.py --list
 
 To add a system, add an entry to systems.json: a name, a Docker image, the desktop to start
-(`kwin`, `hyprland`, or the command of any desktop made with wlroots, such as `labwc`) and the
+(`kwin`, `hyprland`, `niri`, `cosmic-comp`, or the command of any desktop made with wlroots, such as `labwc`) and the
 command that installs what is needed. Each system starts DynB in that desktop, without a
 screen or graphics card, and checks that every background shows on the screen, one after
 another (test_desktop.py). The program is built once, on an old system, so it runs on all of
 them; DYNB_BIN=path tests a ready one instead. The first run downloads the images. KDE needs
-a graphics device to exist (/dev/dri), even a pretend one; Hyprland needs a real one.
+a graphics device to exist (/dev/dri), even a pretend one; Hyprland needs a real one, and what runs inside
+KDE like it (niri, cosmic-comp) is only tried with a real one.
 """
 import json, os, pathlib, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
+
+from test_desktop import NESTED  # desktops that run inside KDE
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BUILD = "rust:slim-bookworm"
@@ -49,7 +52,7 @@ def test(system, program, logs):
         ready = subprocess.run(["docker", "build", *FRESH, "-t", tag, "-"], stdout=f, stderr=f, text=True,
                                input=f"FROM {system['image']}\nRUN {system['setup']}\nRUN echo tester:x:1234:1234::/tmp:/bin/sh >> /etc/passwd\n").returncode == 0
     # it must be called dynb: a new one looks for the old one by that name
-    # KDE (also under Hyprland here) draws nothing without a graphics device, even when it does not use it
+    # KDE (also around Hyprland, niri and COSMIC here) draws nothing without a graphics device, even when it does not use it
     nodes = list(pathlib.Path("/dev/dri").glob("*[0-9]"))
     gpu = ["--device", "/dev/dri", *(f"--group-add={n.stat().st_gid}" for n in nodes)] if nodes else []
     ok = ready and docker("--user", "1234:1234", *gpu, "-v", f"{program}:/opt/dynb:ro", "-v", f"{program.with_name('dynb-store')}:/opt/dynb-store:ro", "-e", "DYNB_BIN=/opt/dynb", "-e", "DYNB_TEST_SEALED=1",
@@ -71,11 +74,11 @@ def main(words):
     systems = [s for s in systems if not words or any(w.lower() in s["name"].lower() for w in words)]
     if not systems:
         sys.exit("no such system, see --list")
-    if any(s["desktop"] in ("kwin", "hyprland") for s in systems) and not os.path.exists("/dev/dri"):
+    if any(s["desktop"] in ("kwin", *NESTED) for s in systems) and not os.path.exists("/dev/dri"):
         sys.exit("KDE needs a graphics device in /dev/dri; `sudo modprobe vgem` makes a pretend one")
-    if os.environ.get("GITHUB_ACTIONS"):  # Hyprland needs a real graphics device, GitHub has none
-        print("".join(f"skipped {s['name']}: no graphics device\n" for s in systems if s["desktop"] == "hyprland"), end="")
-        systems = [s for s in systems if s["desktop"] != "hyprland"]
+    if os.environ.get("GITHUB_ACTIONS"):  # Hyprland needs a real graphics device; niri and COSMIC are not tried without one
+        print("".join(f"skipped {s['name']}: no graphics device\n" for s in systems if s["desktop"] in NESTED), end="")
+        systems = [s for s in systems if s["desktop"] not in NESTED]
     logs = pathlib.Path(tempfile.mkdtemp(prefix="dynb-systems-"))
     program = pathlib.Path(os.environ["DYNB_BIN"]).resolve() if "DYNB_BIN" in os.environ else build(logs)
     for p in (program, program.with_name("dynb-store")):
