@@ -15,6 +15,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 - Koi Pond uses about 8% less graphics card time (0.49 to 0.45 ms per frame at 2560x1440 on an RX 6650 XT): leaves and flowers no longer work out colours for the empty part of their squares.
 - Red Eclipse uses about 12% less graphics card time (0.49 to 0.43 ms per frame at 2560x1440): the hill lines are only worked out near the hills, and the sky is not painted below the shore, where nothing reads it.
 - Tide of Battle uses about 11% less graphics card time (0.44 to 0.39 ms per frame at 2560x1440): the sea and sky are no longer drawn behind the hills and the temple.
+- Morning City uses about 20 MB less video memory at 60 fps (233 to 216 MB at 2560x1440 on an RX 6650 XT): the sprite sheets of walking people now fit their drawings.
 
 ### Fixed
 - The ready-made Linux build did not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. It now needs 2.39. Building from source was not affected.

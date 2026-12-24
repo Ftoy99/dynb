@@ -303,12 +303,16 @@ struct Atlas {
     done: u32,
 }
 
-/// cell box around the feet origin, in units of the person height h
-fn cell_box(cyclist: bool) -> (f32, f32, f32, f32) {
+/// cell box around the feet origin, in units of the person height h. Walkers' boxes are
+/// their ink over all looks and phases (runners reach -0.40..0.38 x -1.15..0.025, walkers
+/// -0.28..0.28, or ..0.34 with a phone) plus a little; widen them if `draw_walker` grows
+fn cell_box(cyclist: bool, run: bool, phone: bool) -> (f32, f32, f32, f32) {
     if cyclist {
         (-0.56, -1.16, 0.56, 0.05)
+    } else if run {
+        (-0.41, -1.16, 0.40, 0.035)
     } else {
-        (-0.52, -1.22, 0.52, 0.06)
+        (-0.29, -1.16, if phone { 0.35 } else { 0.29 }, 0.035)
     }
 }
 
@@ -652,7 +656,7 @@ fn give_back(c: &mut Cv, pool: &mut Vec<(ImageId, u32, u32)>, at: Atlas) {
 }
 
 fn new_atlas(c: &mut Cv, pool: &mut Vec<(ImageId, u32, u32)>, a: &Agent, h: f32, key: (u32, u32, bool, bool, bool)) -> Atlas {
-    let (x0, y0, x1, y1) = cell_box(a.cyclist);
+    let (x0, y0, x1, y1) = cell_box(a.cyclist, a.run, a.tint == 2 && !a.drink);
     let (ox, oy) = ((-x0 * h).ceil() + 1.0, (-y0 * h).ceil() + 1.0);
     let (cw, ch) = (ox + (x1 * h).ceil() + 1.0, oy + (y1 * h).ceil() + 1.0);
     let (aw, ah) = (cw as u32 * COLS, ch as u32 * FRAMES.div_ceil(COLS));
