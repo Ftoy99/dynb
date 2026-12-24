@@ -27,7 +27,13 @@ void main() {
     float sh = smoothstep(-0.13, 0.10, inside(turn(q + sun.xy * 0.13))) * 0.50;
 
     float r = length(l), th = atan(l.y, l.x);
+    // read before the way out below: the mip level comes from the neighbour pixels
     vec4 n = texture(noise, l * 0.21 + f.x * 7.0), n2 = texture(noise, l * 0.75 + f.x * 3.0);
+    // over half of the quad is off the leaf: only its shadow, or nothing, is there
+    if (m == 0.0) {
+        o = vec4(0.0, 0.0, 0.0, sh * (1.0 - smoothstep(0.0, 0.15, f.z))) * (1.0 - smoothstep(0.35, 1.0, f.z)) * smoothstep(0.0, 0.03, f.w);
+        return;
+    }
     vec3 col = mix(vec3(0.115, 0.265, 0.135), vec3(0.285, 0.420, 0.190), n.r * 0.6 + n2.g * 0.4);
     col = mix(col, vec3(0.15, 0.32, 0.22), fract(f.x * 13.0) * 0.7);
     // ribs fan out from the stem and fork on the way

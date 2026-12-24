@@ -180,6 +180,11 @@ void main() {
     }
     float open = f.x, wilt = f.y, r = length(q), th = atan(q.y, q.x);
     float shade = smoothstep(1.15, 0.45, length(q + sun.xy * 0.28) / mix(0.42, 1.0, open)) * 0.50;
+    // no petal or stamen reaches further out: only the shadow is there
+    if (r > 1.1 + 2.0 * px) {
+        o = vec4(0.0, 0.0, 0.0, shade);
+        return;
+    }
     for (int k = 0; k < 5; k++) {
         float fk = float(k), n = k < 2 ? 9.0 : k < 4 ? 8.0 : 6.0, st = 6.2832 / n;
         // inner rings stand up: short from above; a bud is all rings closed
