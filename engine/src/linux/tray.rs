@@ -22,8 +22,23 @@ use crate::{
     tray::{self, Shared, REFRESH},
 };
 
-/// Engine update check interval (git fetch only).
+/// How often to look for a new release, and how soon to try again after a failed look.
 const CHECK_EVERY_SECS: u64 = 6 * 3600;
+const RETRY_SECS: u64 = 15 * 60;
+
+fn check_failed(u: &Update) -> bool {
+    u.result.starts_with("check failed")
+}
+
+fn check_due(u: &Update, now: u64) -> bool {
+    now.saturating_sub(u.checked) >= if check_failed(u) { RETRY_SECS } else { CHECK_EVERY_SECS }
+}
+
+/// May `UPDATE=auto` install what the last check found? Only releases (main is not signed),
+/// and not the one ctl.sh refused.
+fn auto_installs(u: &Update, refused: &str) -> bool {
+    u.ahead > 0 && u.latest != "main" && u.latest != refused.trim() && !check_failed(u)
+}
 
 /// Write end of the render loop's wake pipe (-1 = none). The render loop sleeps
 /// in poll() with no timer while paused; `poke` wakes it.
@@ -40,12 +55,13 @@ pub fn poke() {
 
 /// Run a shell snippet fully detached (survives this process being killed).
 fn detached(script: &str) {
-    let _ = Command::new("setsid")
-        .args(["sh", "-c", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    spawn_reaped(
+        Command::new("setsid")
+            .args(["sh", "-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
 }
 
 struct DynbTray {
@@ -143,14 +159,13 @@ fn launch_store() {
     }
 }
 
-/// Update check (ctl.sh) when auto-check is on and the last one is >= 6 h old. With
+/// Update check (ctl.sh) when auto-check is on and one is due. With
 /// `UPDATE=auto` a new release is then installed, unless paused (the restart would resume).
-/// Only releases: main is not signed.
 fn maybe_check_updates(checking: &Arc<AtomicBool>, sh: &Arc<Shared>) {
     if get_setting("UPDATE").as_deref() == Some("off") || checking.load(Relaxed) {
         return;
     }
-    if unix_now().saturating_sub(read_update().checked) < CHECK_EVERY_SECS {
+    if !check_due(&read_update(), unix_now()) {
         return;
     }
     checking.store(true, Relaxed);
@@ -158,8 +173,8 @@ fn maybe_check_updates(checking: &Arc<AtomicBool>, sh: &Arc<Shared>) {
     std::thread::spawn(move || {
         let ctl = repo_dir().join("engine/hyprland/ctl.sh");
         let _ = Command::new(ctl).arg("check").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        let u = read_update();
-        if get_setting("UPDATE").as_deref() == Some("auto") && u.ahead > 0 && u.latest != "main" && self_updates() && !sh.paused.load(Relaxed) {
+        let refused = std::fs::read_to_string(cache_dir().join("refused")).unwrap_or_default();
+        if get_setting("UPDATE").as_deref() == Some("auto") && auto_installs(&read_update(), &refused) && self_updates() && !sh.paused.load(Relaxed) {
             ctl_detached("update");
         }
         c.store(false, Relaxed);
@@ -213,4 +228,40 @@ pub fn spawn(sh: Arc<Shared>) -> std::thread::Thread {
     })
     .thread()
     .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_check_is_retried_sooner() {
+        let mut u = Update { checked: 1000, result: "up to date (v1.0.0)".into(), ..Default::default() };
+        assert!(!check_due(&u, 1000 + RETRY_SECS) && check_due(&u, 1000 + CHECK_EVERY_SECS));
+        u.result = "check failed (offline?)".into();
+        assert!(!check_due(&u, 999 + RETRY_SECS) && check_due(&u, 1000 + RETRY_SECS));
+    }
+
+    #[test]
+    fn auto_update_skips_refused_and_unchecked_releases() {
+        let mut u = Update { ahead: 1, latest: "v2.0.0".into(), result: "update available".into(), ..Default::default() };
+        assert!(auto_installs(&u, "") && auto_installs(&u, "v1.9.0\n"));
+        assert!(!auto_installs(&u, "v2.0.0\n"));
+        u.result = "check failed (offline?)".into();
+        assert!(!auto_installs(&u, ""));
+    }
+
+    #[test]
+    fn finished_children_are_collected() {
+        let file = std::env::temp_dir().join(format!("dynb-reap-{}", std::process::id()));
+        detached(&format!("echo $$ > '{}'", file.display()));
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            let pid = std::fs::read_to_string(&file).unwrap_or_default();
+            // a zombie keeps its /proc entry
+            pid.ends_with('\n') && !std::path::Path::new("/proc").join(pid.trim()).exists()
+        });
+        let _ = std::fs::remove_file(file);
+        assert!(gone);
+    }
 }

@@ -66,7 +66,6 @@ struct Preset {
 
 #[derive(Deserialize)]
 struct Index {
-    #[serde(alias = "presets")]
     backgrounds: Vec<Preset>,
 }
 
@@ -92,13 +91,7 @@ fn ctl_detached(args: &[&str]) {
 /// Run `ctl.sh args` detached (it may restart the wallpaper).
 #[cfg(not(windows))]
 fn ctl_detached(args: &[&str]) {
-    let _ = Command::new("setsid")
-        .arg(ctl())
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    spawn_reaped(Command::new("setsid").arg(ctl()).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
 }
 
 #[derive(Clone)]

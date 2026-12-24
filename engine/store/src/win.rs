@@ -102,6 +102,10 @@ mod sys {
     fn check() -> String {
         let tag = crate::http_get(crate::LATEST).and_then(|b| super::release_tag(&b));
         let (file, result) = super::update_file(tag.as_deref(), env!("CARGO_PKG_VERSION"), unix_now());
+        // offline: keep what the last check found, and check again next time
+        if tag.is_none() {
+            return result;
+        }
         let _ = std::fs::create_dir_all(cache_dir());
         match std::fs::write(cache_dir().join("update"), file) {
             Ok(()) => result,

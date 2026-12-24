@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # dynb control for Hyprland (CLI; the tray icon lives in the app itself).
 # Settings: ~/.config/dynb/settings (PRESET, FPS, SPEED, MONITORS=different|same, PRESETS=installed ids,
-# UPDATE=engine|auto|off (check | check and install | neither), CHANNEL=release|main, SPARSE=off to keep a full clone); run.sh reads them.
+# UPDATE=engine|auto|off (check | check and install | neither), CHANNEL=release|main); run.sh reads them.
 # Updates follow GitHub releases (tags vX.Y.Z); CHANNEL=main follows the main branch (dev machines).
 usage="usage: ctl.sh <command>
   wallpaper:   start | stop | restart | pause | resume | fps N | use ID
@@ -49,7 +49,11 @@ state() {
   [ "$(cat "$rt/state" 2>/dev/null)" = paused ] && echo paused || echo running
 }
 start() { (setsid "$here/run.sh" >/dev/null 2>&1 &); sleep 0.5; }
-stop() { pkill -f "$here/run.sh" 2>/dev/null; pkill -TERM -x dynb 2>/dev/null; }
+# only the shell running run.sh (also while it builds), not an editor with that file open
+stop() {
+  pkill -f "^([^ ]*/)?bash $(printf '%s' "$here/run.sh" | sed 's/[][\.*^$+?(){}|]/\\&/g')( |\$)" 2>/dev/null
+  pkill -TERM -x dynb 2>/dev/null
+}
 # the new dynb stops the old one once it is on screen (no blank frame)
 restart_if_running() { [ -z "$DYNB_TEST" ] && [ "$(state)" != off ] && start; return 0; }
 # dynb toggles pause on SIGUSR1 (keeps the tray alive)
@@ -73,6 +77,8 @@ build() {
   if (cd "$engine" && CARGO_TARGET_DIR="$target" nice -n 10 cargo build --release) >"$rt/build.log" 2>&1; then
     touch "$bin"; return 0
   fi
+  # a half-finished build may have written the program: keep it stale, so it is built again
+  [ -f "$bin" ] && touch -d @0 "$bin"
   tail -20 "$rt/build.log" >&2; return 1
 }
 # --shot render of background ID: shot ID SECS RENDER_WxH OUT [SAVE_WxH]
@@ -103,7 +109,6 @@ sparse_dirs() { echo engine; installed_ids | sed 's#^#backgrounds/#'; }
 apply_sparse() { git -C "$repo" sparse-checkout set --cone $(sparse_dirs); }
 
 full() {
-  setkey SPARSE off
   git -C "$repo" sparse-checkout disable && echo "full checkout (all backgrounds)"
 }
 
@@ -260,6 +265,11 @@ latest_tag() {
 }
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }  # $1 > $2
 write_update() { printf 'checked=%s\nahead=%s\nlatest=%s\nresult=%s\n' "$(date +%s)" "$1" "$2" "$3" > "$cache/update"; }
+last_check() { sed -n "s/^$1=//p" "$cache/update" 2>/dev/null; }
+# a failed check keeps what the last one found; the tray tries again in 15 minutes
+check_failed() { write_update "$(last_check ahead)" "$(last_check latest)" "check failed (offline?)"; echo "check failed (offline?)"; }
+# a release that was refused: the tray does not install it by itself again (`update` by hand still tries)
+refused() { echo "$1" > "$cache/refused"; }
 # result in ~/.cache/dynb/update (read by the tray and the store)
 check() {
   local cur tag ahead=0 msg
@@ -268,7 +278,7 @@ check() {
     if git -C "$repo" fetch -q origin main 2>/dev/null; then
       ahead=$(git -C "$repo" rev-list --count "HEAD..origin/main" 2>/dev/null || echo 0)
       if [ "$ahead" -gt 0 ]; then msg="main: $ahead new commit(s)"; else msg="main: up to date"; fi
-    else msg="check failed (offline?)"; ahead=0; fi
+    else check_failed; return 0; fi
     write_update "$ahead" main "$msg"; echo "$msg"; return 0
   fi
   latest_tag > "$rt/tag"; tag=$(cat "$rt/tag")
@@ -278,7 +288,7 @@ check() {
   elif [ -n "$tag" ] && newer "${tag#v}" "$cur"; then ahead=1; msg="update available: $tag (you have v$cur)"
   elif [ -n "$tag" ]; then msg="up to date (v$cur)"
   elif [ "$HTTP" = 404 ]; then msg="no release"
-  else msg="check failed (offline?)"; fi
+  else check_failed; return 0; fi
   write_update "$ahead" "$tag" "$msg"; echo "$msg"
 }
 # Get the newest sources, without building. Returns 0 new sources, 1 failed (reason on stderr),
@@ -301,7 +311,7 @@ pull_source() {
   [ -z "$tag" ] && { echo "no release found (offline?)" >&2; return 1; }
   newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; return 2; }
   git -C "$repo" fetch -q --tags origin || { note "Update failed (offline?)" >&2; return 1; }
-  commit=$(verify_tag "$tag") || { write_update 0 "$tag" "$tag refused: bad signature"; note "Update refused: $tag is not signed with the DynB release key. Nothing was changed." >&2; return 1; }
+  commit=$(verify_tag "$tag") || { command -v ssh-keygen >/dev/null && refused "$tag"; write_update 0 "$tag" "$tag refused: bad signature"; note "Update refused: $tag is not signed with the DynB release key. Nothing was changed." >&2; return 1; }
   [ -z "$1" ] || tracked "$1" "$commit" || die "no background \"$1\" in $tag"
   git -C "$repo" checkout -q --detach "$commit" || { note "Update failed (local changes?)" >&2; return 1; }
   write_update 0 "$tag" "updated to $tag $(date '+%F %H:%M')"
@@ -313,6 +323,7 @@ tarball() { echo "dynb-$1-linux-$(uname -m).tar.gz"; }
 update_prebuilt() (
   cur=$(local_version); tag=$(latest_tag)
   fail() { note "Update failed: $1. Nothing was changed." >&2; exit 1; }
+  reject() { refused "$tag"; fail "$1"; }
   [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || fail "no release found (offline?)"
   newer "${tag#v}" "$cur" || { echo "up to date (v$cur)"; write_update 0 "$tag" "up to date (v$cur)"; exit 2; }
   command -v ssh-keygen >/dev/null || fail "ssh-keygen not found, install openssh"
@@ -322,12 +333,12 @@ update_prebuilt() (
   echo "downloading $tag..."
   curl -fsSL --max-time 30 -o "$tmp/sig" "$DOWNLOADS/$tag/$(tarball "$tag").sig" || fail "$tag has no signed download yet"
   curl -fsSL --max-time 900 -o "$tmp/tar" "$DOWNLOADS/$tag/$(tarball "$tag")" || fail "the download stopped"
-  signed dynb-release "$tmp/sig" < "$tmp/tar" || fail "$tag is not signed with the DynB release key"
+  signed dynb-release "$tmp/sig" < "$tmp/tar" || reject "$tag is not signed with the DynB release key"
   tar -xzf "$tmp/tar" --no-same-owner -C "$tmp" || fail "cannot unpack $tag"
   new="$tmp/dynb"
   # an old signed file cannot be passed off as a newer version
-  [ "$(cat "$new/VERSION")" = "$tag" ] || fail "the download is not $tag"
-  [ "$("$new/engine/target/release/dynb" --version 2>/dev/null)" = "dynb ${tag#v}" ] || fail "$tag does not run on this system"
+  [ "$(cat "$new/VERSION")" = "$tag" ] || reject "the download is not $tag"
+  [ "$("$new/engine/target/release/dynb" --version 2>/dev/null)" = "dynb ${tag#v}" ] || reject "$tag does not run on this system"
   # VERSION last: an interrupted copy is seen as the old version and done again
   rm "$new/VERSION"
   cp -al --remove-destination "$new/." "$repo/" 2>/dev/null || cp -a --remove-destination "$new/." "$repo/" \
@@ -345,7 +356,7 @@ update() {
   fi
   pkg_only
   pull_source
-  case $? in 1) return 1 ;; 2) [ "$CHANNEL" = main ] || return 0 ;; esac
+  case $? in 1) return 1 ;; 2) [ "$CHANNEL" = main ] || stale || return 0 ;; esac
   build || { note "Updated, but the build failed: see $rt/build.log" >&2; return 1; }
   note "DynB updated to v$(local_version)"
   restart_if_running
@@ -475,7 +486,7 @@ case "$1" in
     case "$2" in different | same) ;; *) die "usage: ctl.sh monitors different|same" ;; esac
     setkey MONITORS "$2"; restart_if_running ;;
   fps) f=${2:-30}; [ "$f" -ge 30 ] 2>/dev/null || f=30; setkey FPS "$f"; restart_if_running ;;
-  use|preset) use_bg "$2" ;;
+  use) use_bg "$2" ;;
   list) list_bg ;;
   install) install_bg "$2" ;;
   remove) remove_bg "$2" ;;

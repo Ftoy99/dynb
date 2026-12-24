@@ -6,6 +6,11 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ### Fixed
 - The ready-made Linux build did not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. It now needs 2.39. Building from source was not affected.
+- A check for updates while offline no longer hides a known update or waits 6 hours; it tries again after about 15 minutes.
+- A source install whose build failed during an update now builds on the next update instead of saying it is up to date.
+- `ctl.sh stop` no longer closes an editor that has `run.sh` open, and works in folders with characters like `+` or `(` in their name.
+- Automatic updates no longer download and announce a refused release again every 6 hours.
+- The tray and the DynB window no longer leave finished processes behind.
 
 ## [1.3.0] - 2026-12-24
 

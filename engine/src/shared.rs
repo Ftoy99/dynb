@@ -20,6 +20,14 @@ fn env_dir(var: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default())
 }
 
+/// Start `cmd` and let it run on; collected when it ends, so no zombie stays behind.
+#[cfg(not(windows))]
+pub fn spawn_reaped(cmd: &mut std::process::Command) {
+    if let Ok(mut child) = cmd.spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
 /// Update check result and store previews.
 pub fn cache_dir() -> PathBuf {
     #[cfg(windows)]
