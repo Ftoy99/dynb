@@ -9,19 +9,18 @@
 //!   instruction counts per part. Says who causes the flush and GPU cost.
 
 use std::{
-    ffi::c_void,
     fmt::Write as _,
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    rc::Rc,
     time::{Duration, Instant},
 };
 
 use femtovg::{renderer::OpenGl, Canvas};
 use glow::HasContext;
-use khronos_egl as egl;
-use wayland_client::Connection;
 
-use crate::{api, backgrounds, report, Config, Egl};
+use crate::{
+    api, backgrounds,
+    os::{cpu_us, gpu_clock_reader, memory, proc_us, vram_kb, Instr, Offscreen},
+    report, Config,
+};
 
 /// Background id of the reference row: one empty part, so what it costs is the engine.
 const ENGINE: &str = "@engine";
@@ -49,7 +48,7 @@ impl Default for Opts {
 
 /// GL call counters: the loader hands out counting wrappers for the calls that make
 /// up draw and flush cost. Only installed for detail runs.
-mod glprof {
+pub mod glprof {
     use std::{
         ffi::c_void,
         sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
@@ -135,78 +134,10 @@ mod glprof {
     }
 }
 
-/// GLES context on pbuffers (no window, no compositor) with a femtovg canvas.
-pub struct Offscreen {
-    pub egl: Rc<Egl>,
-    pub canvas: Canvas<OpenGl>,
-    pub glc: glow::Context,
-    _conn: Connection,
-}
-impl Offscreen {
-    /// `count` installs the GL call counters
-    pub fn new(w: u32, h: u32, count: bool) -> Self {
-        let conn = Connection::connect_to_env().expect("no wayland display");
-        let egl = Rc::new(egl::Instance::new(egl::Static));
-        let display = unsafe { egl.get_display(conn.backend().display_ptr() as *mut c_void) }.expect("display");
-        egl.initialize(display).expect("init");
-        egl.bind_api(egl::OPENGL_ES_API).unwrap();
-        let attrs = [
-            egl::RED_SIZE, 8, egl::GREEN_SIZE, 8, egl::BLUE_SIZE, 8, egl::ALPHA_SIZE, 8, egl::STENCIL_SIZE, 8,
-            egl::SURFACE_TYPE, egl::PBUFFER_BIT, egl::RENDERABLE_TYPE, egl::OPENGL_ES3_BIT, egl::NONE,
-        ];
-        let config = egl.choose_first_config(display, &attrs).unwrap().expect("pbuffer config");
-        let ctx = egl.create_context(display, config, None, &[egl::CONTEXT_MAJOR_VERSION, 3, egl::NONE]).unwrap();
-        let surf = egl.create_pbuffer_surface(display, config, &[egl::WIDTH, w as i32, egl::HEIGHT, h as i32, egl::NONE]).unwrap();
-        egl.make_current(display, Some(surf), Some(surf), Some(ctx)).unwrap();
-        let load = |n: &str| {
-            let p = egl.get_proc_address(n).map_or(std::ptr::null(), |p| p as *const c_void);
-            if count { glprof::wrap(n, p) } else { p }
-        };
-        let mut canvas = Canvas::new(unsafe { OpenGl::new_from_function(load) }.unwrap()).unwrap();
-        canvas.set_size(w, h, 1.0);
-        let glc = unsafe { glow::Context::from_loader_function(load) };
-        Offscreen { egl, canvas, glc, _conn: conn }
-    }
-}
+// ---- clocks and counters (the platform ones: `linux/bench.rs`, `win/bench.rs`) ----
 
-// ---- clocks and counters ----
-
-fn clock_us(id: libc::clockid_t) -> f64 {
-    let mut t: libc::timespec = unsafe { std::mem::zeroed() };
-    unsafe { libc::clock_gettime(id, &mut t) };
-    t.tv_sec as f64 * 1e6 + t.tv_nsec as f64 / 1e3
-}
-/// CPU time of this thread: time spent preempted or asleep does not count
-fn cpu_us() -> f64 {
-    clock_us(libc::CLOCK_THREAD_CPUTIME_ID)
-}
-/// CPU time of all threads (Mesa's included)
-fn proc_us() -> f64 {
-    clock_us(libc::CLOCK_PROCESS_CPUTIME_ID)
-}
 fn us(d: Duration) -> f64 {
     d.as_secs_f64() * 1e6
-}
-
-/// User-space instructions run by this thread (`perf_event_open` on ourselves, allowed
-/// for normal users up to perf_event_paranoid 2). Hardly moves with machine load.
-struct Instr(Option<OwnedFd>);
-impl Instr {
-    fn new() -> Self {
-        // struct perf_event_attr, version 0 (64 bytes): type HARDWARE (0) + size,
-        // config INSTRUCTIONS (1), ..., flags exclude_kernel (bit 5) + exclude_hv (bit 6)
-        let attr: [u64; 8] = [64 << 32, 1, 0, 0, 0, 1 << 5 | 1 << 6, 0, 0];
-        let fd = unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 8 /* CLOEXEC */) };
-        Instr((fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd as i32) }))
-    }
-    /// count so far; 0 when not available
-    fn read(&self) -> u64 {
-        let mut v = 0u64;
-        if let Some(fd) = &self.0 {
-            unsafe { libc::read(fd.as_raw_fd(), &mut v as *mut u64 as *mut c_void, 8) };
-        }
-        v
-    }
 }
 
 /// GPU timestamps (`GL_EXT_disjoint_timer_query`), read `LAG` frames later. Reading also
@@ -254,29 +185,6 @@ impl GpuClock {
     }
 }
 
-/// Video memory of this process in kB and the GPU's PCI address, from the kernel (DRM fdinfo).
-fn drm_info() -> Option<(u64, String)> {
-    std::fs::read_dir("/proc/self/fdinfo").ok()?.flatten().find_map(|e| {
-        let s = std::fs::read_to_string(e.path()).ok()?;
-        let get = |k: &str| s.lines().find_map(|l| Some(l.strip_prefix(k)?.split_whitespace().next()?.to_string()));
-        let vram: u64 = get("drm-memory-vram:").or(get("drm-resident-vram:"))?.parse().ok()?;
-        (vram > 0).then_some((vram, get("drm-pdev:")?))
-    })
-}
-/// sysfs file with the GPU core clock in Hz
-fn gpu_freq_file(pdev: &str) -> Option<std::path::PathBuf> {
-    let d = std::fs::read_dir(format!("/sys/bus/pci/devices/{pdev}/hwmon")).ok()?.flatten().next()?;
-    Some(d.path().join("freq1_input"))
-}
-
-/// kB after giving freed heap back: (rss, anon, file, heap in use)
-fn memory() -> [u64; 4] {
-    unsafe { libc::malloc_trim(0) };
-    let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let kb = |k: &str| st.lines().find_map(|l| l.strip_prefix(k)?.split_whitespace().next()?.parse().ok()).unwrap_or(0);
-    [kb("VmRSS:"), kb("RssAnon:"), kb("RssFile:"), unsafe { libc::mallinfo2() }.uordblks as u64 / 1024]
-}
-
 // ---- measuring ----
 
 /// One value per measured frame, times in us.
@@ -306,7 +214,7 @@ fn timing(world: &mut api::World, c: &mut Canvas<OpenGl>, g: &glow::Context, dt:
     let instr = Instr::new();
     let mut clock = GpuClock::new(g, 2);
     let (mut gpu, mut mhz, mut proc0) = (vec![], vec![], 0.0);
-    let freq = drm_info().and_then(|d| gpu_freq_file(&d.1));
+    let gpu_mhz = gpu_clock_reader();
     for f in 0..WARMUP + frames {
         let on = f >= WARMUP;
         if f == WARMUP {
@@ -344,8 +252,8 @@ fn timing(world: &mut api::World, c: &mut Canvas<OpenGl>, g: &glow::Context, dt:
             r.submit.push(c6 - c5);
             r.wall.push(us(w1 - w0));
             r.instr.push((i1 - i0) as f64);
-            if f % 50 == 0 && let Some(hz) = freq.as_ref().and_then(|p| std::fs::read_to_string(p).ok()?.trim().parse::<f64>().ok()) {
-                mhz.push(hz / 1e6);
+            if f % 50 == 0 && let Some(m) = gpu_mhz() {
+                mhz.push(m);
             }
         }
         gpu.extend(clock.next(g));
@@ -465,7 +373,7 @@ pub fn run(cfg: &Config, o: &Opts, start: Instant) {
     for _ in 1..(o.secs / DT) as usize {
         world.step(dt);
     }
-    let gl = report::gl_strings(&off.egl);
+    let gl = report::gl_strings(g);
     let quote = |s: &str| format!("\"{}\"", s.replace(['"', '\\'], ""));
     let quotes = |v: &[&str]| v.iter().map(|n| quote(n)).collect::<Vec<_>>().join(",");
     let mut s = format!(
@@ -488,7 +396,7 @@ pub fn run(cfg: &Config, o: &Opts, start: Instant) {
     } else {
         let t = timing(&mut world, c, g, dt, o.frames);
         let [rss, anon, ..] = memory();
-        let vram = drm_info().map_or(0, |d| d.0);
+        let vram = vram_kb();
         let _ = write!(
             s,
             ",\"load_us\":{load:.0},\"first_us\":{first:.0},\"start_us\":{startup:.0},\"proc_us\":{:.2},\"rss_kb\":{rss},\"anon_kb\":{anon},\"vram_kb\":{vram},\"gpu_mhz\":{:.0}",
