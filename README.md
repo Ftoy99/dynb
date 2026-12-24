@@ -116,7 +116,7 @@ DynB now runs on Windows 10 and 11 (64-bit). This is a first version and has had
 
 The program isn't signed, so Windows may warn you before it runs: choose **More info**, then **Run anyway**. To have it start when you sign in, tick **Start with Windows** in the DynB window.
 
-All backgrounds come in the zip. What this version can't do yet: install single backgrounds, update itself, or run the benchmark. When the window shows an update, quit DynB from the tray and unzip the new version over the old folder. Settings are kept in `%APPDATA%\dynb\settings`.
+All backgrounds come in the zip. What this version can't do yet: install single backgrounds, update itself, or run the benchmark. When the window shows an update, close it, quit DynB from the tray, and unzip the new version to the same place as before, so that it replaces the old `dynb` folder. Settings are kept in `%APPDATA%\dynb\settings`.
 
 ### Installation prompt with AI assistant
 

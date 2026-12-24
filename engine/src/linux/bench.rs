@@ -90,7 +90,6 @@ fn drm_info() -> Option<(u64, String)> {
         (vram > 0).then_some((vram, get("drm-pdev:")?))
     })
 }
-/// sysfs file with the GPU core clock in Hz
 /// kB of video memory in use, 0 when unknown
 pub fn vram_kb() -> u64 {
     drm_info().map_or(0, |d| d.0)
@@ -100,6 +99,7 @@ pub fn gpu_clock_reader() -> impl Fn() -> Option<f64> {
     let freq = drm_info().and_then(|d| gpu_freq_file(&d.1));
     move || Some(freq.as_ref().and_then(|p| std::fs::read_to_string(p).ok()?.trim().parse::<f64>().ok())? / 1e6)
 }
+/// sysfs file with the GPU core clock in Hz
 fn gpu_freq_file(pdev: &str) -> Option<std::path::PathBuf> {
     let d = std::fs::read_dir(format!("/sys/bus/pci/devices/{pdev}/hwmon")).ok()?.flatten().next()?;
     Some(d.path().join("freq1_input"))

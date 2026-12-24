@@ -23,6 +23,7 @@ use windows_sys::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*, OpenGL::SwapBuffers},
+        Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType},
         System::{
             Console::*, LibraryLoader::GetModuleHandleW, Power::*, RemoteDesktop::*, SystemServices::GUID_CONSOLE_DISPLAY_STATE,
             Threading::*,
@@ -112,8 +113,13 @@ pub fn settings_defaults(c: &mut Config) {
 
 /// without a console (autostart, tray, store) errors and panics go to rust.log, as with run.sh
 fn log_to_file() {
-    let h = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-    if !h.is_null() && h != INVALID_HANDLE_VALUE {
+    let mut mode = 0;
+    let (h, console) = unsafe {
+        let h = GetStdHandle(STD_ERROR_HANDLE);
+        (h, GetConsoleMode(h, &mut mode) != 0)
+    };
+    // the store starts us with NUL, which is a character device but no console
+    if console || matches!(unsafe { GetFileType(h) }, FILE_TYPE_DISK | FILE_TYPE_PIPE) {
         return;
     }
     let d = shared::runtime_dir();
@@ -575,6 +581,24 @@ fn retire_others() {
     }
 }
 
+/// The normal wallpaper has to be painted again where we were: set it to what it is
+/// (a null path would mean the Windows default). Not when another dynb took over.
+fn repaint_desktop(ctl: HWND) {
+    let mut w = child(null_mut(), null_mut(), "dynb_ctl");
+    while !w.is_null() {
+        if w != ctl {
+            return;
+        }
+        w = child(null_mut(), w, "dynb_ctl");
+    }
+    let mut path = [0u16; 1024];
+    unsafe {
+        if SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, path.as_mut_ptr().cast(), 0) != 0 {
+            SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path.as_mut_ptr().cast(), 0);
+        }
+    }
+}
+
 /// Sleep until a message arrives or `timeout` passes (None = until a message), then handle
 /// all messages. The high-resolution timer keeps frames on time without raising the system's rate.
 fn wait(timer: HANDLE, timeout: Option<Duration>) {
@@ -704,7 +728,7 @@ pub fn run(cfg: Config, start: Instant) {
                 next = now + period; // fell behind (or was hidden): don't burst
             }
         }
-        if handoff && (start.elapsed() > PUBLISH || app.screens.iter().all(|s| s.frames > 0)) {
+        if handoff && (!app.screens.is_empty() && (start.elapsed() > PUBLISH || app.screens.iter().all(|s| s.frames > 0))) {
             handoff = false;
             retire_others();
             write_state(paused); // only now: if this one died early, the old one's state stays true
@@ -760,7 +784,6 @@ pub fn run(cfg: Config, start: Instant) {
     let restore = app.on_desktop;
     app.drop_screens();
     if restore {
-        // the normal wallpaper has to be painted again where we were
-        unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, null_mut(), 0) };
+        repaint_desktop(ctl);
     }
 }
