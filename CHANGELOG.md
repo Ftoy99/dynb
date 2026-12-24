@@ -4,8 +4,10 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Added
-- Windows 10 and 11, as a first version: a zip with every background, a tray icon, the DynB window and "Start with Windows". It can't install single backgrounds, update itself or run the benchmark yet, and it isn't signed, so Windows may warn before running it.
+- Windows 10 and 11, as a first version: a zip with every background, a tray icon, the DynB window and "Start with Windows". It can't install single backgrounds, update itself or run the benchmark yet, and it isn't signed, so Windows may warn before running it. Tested on Windows 11 only, not yet with a real graphics card or several screens.
 - Red Eclipse background: a sun in eclipse behind dark hills, under a painted crimson sky whose brush strokes drift and mirror in a lake.
 - Black Hole background: it pulls a broken planet with a glowing core into its bent, flowing disk; now and then a piece falls in and a jet shoots out.
 - Tide of Battle background: a painted war fleet with burnt, waving banners rows toward a glowing temple; upright screens get their own layout.
@@ -99,7 +101,8 @@ First release.
 - Release-only updates: the app updates from the latest official GitHub release, never from `main`. `ctl.sh migrate` moves an older checkout to the new layout.
 - Release workflow building a `linux-x86_64` tarball for every `vX.Y.Z` tag.
 
-[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Ftoy99/dynb/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Ftoy99/dynb/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Ftoy99/dynb/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/Ftoy99/dynb/compare/v1.1.0...v1.1.1

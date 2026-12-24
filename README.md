@@ -2,13 +2,13 @@
 
 # DynB
 
-**Your desktop, alive.** Animated backgrounds for Hyprland and Wayland that barely touch your CPU.
+**Your desktop, alive.** Animated backgrounds for Hyprland and Wayland, and now Windows, that barely touch your CPU.
 
-Koi gliding under lily pads. A city waking up at sunrise. A night sky that really turns. Pick one, or build your own.
+Koi gliding under lily pads. A city waking up at sunrise. A night sky that really turns. A war fleet in moving brush strokes. Pick one, or build your own.
 
 [![Latest release](https://img.shields.io/github/v/release/Ftoy99/dynb?sort=semver&label=release)](https://github.com/Ftoy99/dynb/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/Ftoy99/dynb)](LICENSE)
-[![Platform: Hyprland / Wayland](https://img.shields.io/badge/platform-Hyprland%20%7C%20Wayland-7b5cff)](#requirements)
+[![Platform: Hyprland / Wayland / Windows](https://img.shields.io/badge/platform-Hyprland%20%7C%20Wayland%20%7C%20Windows-7b5cff)](#requirements)
 [![CI](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml)
 
 ![Koi Pond, the default background, animated](docs/media/koi_pond.webp)
@@ -55,7 +55,7 @@ At 2560x1440 on a Ryzen 7 5800X (`ctl.sh bench-all`). At 60 fps there are 16.7 m
 
 ## Store
 
-![The DynB window: options on top, backgrounds to install, use or remove below](docs/media/store.png)
+![The DynB window: options on top, backgrounds to install, use or remove below](docs/media/store.webp)
 
 Click **Open DynB…** in the tray. Install, Use and Remove are one click each, and every option sits at the top. A background that needs a newer DynB updates it first. The window is its own small program, so it costs nothing while closed.
 
@@ -108,7 +108,7 @@ Prebuilt binaries are attached to each [release](https://github.com/Ftoy99/dynb/
 
 ### Windows (new)
 
-DynB now runs on Windows 10 and 11 (64-bit). This is a first version and has had much less use than the Linux one.
+DynB now runs on Windows 10 and 11 (64-bit). This is a first version and has had much less use than the Linux one. It was tested on Windows 11 only, not yet with a real graphics card or several screens.
 
 1. Download `dynb-vX.Y.Z-windows-x86_64.zip` from the [latest release](https://github.com/Ftoy99/dynb/releases/latest). Releases up to v1.2.1 don't have it.
 2. Unzip it to a folder you will keep.
