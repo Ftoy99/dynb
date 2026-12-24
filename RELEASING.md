@@ -17,9 +17,9 @@ To change the key, add the new public key as a second line in `RELEASE_KEYS`, sh
 
 CI runs an install, remove and update test on every push to `main`. It compiles, so locally it only runs when asked: `DYNB_INSTALL_TEST=1 python3 -m unittest discover -v -s engine/tools -p test_install.py`.
 
-CI also looks for known security holes in the libraries (`cargo audit`) and starts DynB on every system in `engine/tools/systems.json` and checks that each background shows on the screen. The same command runs on any PC with Docker: `engine/tools/test_systems.py`. To add a system, add an entry to that list. CI skips Hyprland, which needs a real graphics device; `publish.sh` tests it on your PC.
+CI also looks for known security holes in the libraries (`cargo audit`) and starts DynB on every system in `engine/tools/systems.json` and checks that each background and the store show on the screen. The same command runs on any PC with Docker: `engine/tools/test_systems.py`. To add a system, add an entry to that list. CI skips Hyprland, which needs a real graphics device; `publish.sh` tests it on your PC.
 
-Nothing is public until every check has passed. A failed check means no release: fix it on `main` and start again with a new version.
+Nothing is public until every check has passed. A failed check means no release. If the code has to change, fix it on `main` and start again with a new version; if only GitHub had a problem, re-run the failed job.
 
 1. If not done yet on `main`, bump `version` in `engine/Cargo.toml` (crate `dynb`) and `engine/store/Cargo.toml` (crate `dynb-store`) to the same `X.Y.Z`. Run `cargo build` in `engine/` so `Cargo.lock` follows.
 2. In `CHANGELOG.md`, move the `[Unreleased]` items into a new `## [X.Y.Z] - YYYY-MM-DD` section and update the compare links at the bottom.
@@ -31,8 +31,8 @@ Nothing is public until every check has passed. A failed check means no release:
    engine/hyprland/ctl.sh verify vX.Y.Z    # prints the commit when the signature is good
    git push origin vX.Y.Z
    ```
-6. `.github/workflows/release.yml` runs on the tag. It checks the tag signature, that CI passed for this commit and that the tag matches the Cargo versions. It builds the Linux and Windows files, starts the packaged Linux program on every system, and starts the packaged Windows program once. Only then it records where the files were built (a GitHub attestation) and makes a draft release, which nobody else can see. The zip is not signed.
-7. Publish: `engine/tools/publish.sh vX.Y.Z`. It downloads the draft's files, checks that GitHub built them from this tag, tests the Linux one on every system on your PC, signs it, and makes the release public. It stops at the first problem.
+6. `.github/workflows/release.yml` runs on the tag. It checks the tag signature, that CI passed for this commit and that the tag matches the Cargo versions. It builds the Linux and Windows files, starts the packaged Linux programs on every system (each background and the store have to show), and asks the packaged Windows program for its version. Only then it records where the files were built (a GitHub attestation) and makes a draft release, which nobody else can see. The zip is not signed.
+7. Publish: `git checkout vX.Y.Z && engine/tools/publish.sh vX.Y.Z`. It refuses to run with uncommitted changes. It downloads the draft's files, checks that GitHub built them from this tag, tests the Linux one on every system on your PC, signs it, and makes the release public. It stops at the first problem.
 
 A tag with a suffix (`v1.1.0-rc.1`) is published as a prerelease; installed apps ignore it.
 

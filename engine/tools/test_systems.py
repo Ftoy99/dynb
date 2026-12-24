@@ -36,7 +36,7 @@ def build(logs):
     ok = docker(*(["--pull", "always"] if FRESH else []), "-v", f"{out}:/out", "-v", "dynb-test-cargo:/usr/local/cargo/registry", "-e", "CARGO_TARGET_DIR=/out", "-w", "/dynb/engine", BUILD, "sh", "-ec",
                 f"trap 'chown -R {os.getuid()}:{os.getgid()} /out' EXIT; "
                 "apt-get update -q; apt-get install -qy --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libgl-dev libdbus-1-dev libfontconfig-dev;"
-                "cargo build --release --locked -p dynb", log=log)
+                "cargo build --release --locked --workspace", log=log)
     if not ok:
         sys.exit(f"build failed:\n{log.read_text()[-3000:]}")
     return out / "release/dynb"
@@ -52,7 +52,7 @@ def test(system, program, logs):
     # KDE (also under Hyprland here) draws nothing without a graphics device, even when it does not use it
     nodes = list(pathlib.Path("/dev/dri").glob("*[0-9]"))
     gpu = ["--device", "/dev/dri", *(f"--group-add={n.stat().st_gid}" for n in nodes)] if nodes else []
-    ok = ready and docker("--user", "1234:1234", *gpu, "-v", f"{program}:/opt/dynb:ro", "-e", "DYNB_BIN=/opt/dynb", "-e", "DYNB_TEST_SEALED=1",
+    ok = ready and docker("--user", "1234:1234", *gpu, "-v", f"{program}:/opt/dynb:ro", "-v", f"{program.with_name('dynb-store')}:/opt/dynb-store:ro", "-e", "DYNB_BIN=/opt/dynb", "-e", "DYNB_TEST_SEALED=1",
                 "-e", f"DYNB_DESKTOP_TEST={system['desktop']}", "-e", "PYTHONDONTWRITEBYTECODE=1",
                 tag, "python3", "-m", "unittest", "discover", "-v", "-s", "/dynb/engine/tools", "-p", "test_desktop.py", log=log)
     print(f"{'ok    ' if ok else 'FAILED'}  {system['name']} ({system['desktop'].split()[0]}), {time.monotonic() - start:.0f} s", flush=True)

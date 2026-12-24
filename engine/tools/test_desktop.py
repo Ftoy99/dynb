@@ -16,6 +16,7 @@ DESKTOP = os.environ.get("DYNB_DESKTOP_TEST", "")
 BIN = pathlib.Path(os.environ.get("DYNB_BIN", ROOT / "engine/target/release/dynb")).resolve()
 KWIN = ["kwin_wayland", "--virtual", "--width", "1280", "--height", "720", "--no-lockscreen", "--socket", "wl-test"]
 PICTURE = 500  # colours: an empty desktop has a few, every background more than 1000
+STORE = 25  # percent of the screen its window has to cover
 PLAIN = "hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true } })\n"
 
 
@@ -80,6 +81,16 @@ def inside(tmp):
     if dynb.poll() is None:
         dynb.send_signal(signal.SIGTERM)
         dynb.wait(10)
+        time.sleep(1)
+    empty = picture()[1]
+    store = subprocess.Popen([BIN.with_name("dynb-store")], stdout=open(tmp / "store.log", "w"), stderr=subprocess.STDOUT)
+    for _ in range(15):  # how much of the empty desktop its window covers, in percent
+        time.sleep(1)
+        n, now = picture()
+        changed = sum(empty[i:i + n] != now[i:i + n] for i in range(0, len(now) - n, n * 97))
+        seen["store"] = round(100 * changed * n * 97 / len(now)) if store.poll() is None else 0
+        if seen["store"] >= STORE or store.poll() is not None:
+            break
     print("SEEN " + json.dumps(seen), flush=True)
 
 
@@ -105,7 +116,9 @@ class Desktop(unittest.TestCase):
         self.assertTrue(line, f"{r.stdout}{r.stderr}{logs}")
         seen = json.loads(line[5:])
         print(seen, file=sys.stderr)
+        store = seen.pop("store")
         self.assertLess(seen.pop("empty"), 100, "the empty desktop should be plain, or this test proves nothing")
+        self.assertGreaterEqual(store, STORE, f"the store does not show{logs}")
         self.assertEqual([n for n, c in seen.items() if c < PICTURE], [], f"backgrounds that do not show{logs}\ncolours: {seen}")
 
 

@@ -38,20 +38,31 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 
 ## Where it runs
 
-Latest result: [![Tests on every system](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml?query=branch%3Amain)
+<div align="center">
 
-| | Status |
-|---|---|
-| **Hyprland** (Arch Linux) | Works, used every day and tested automatically |
-| **KDE Plasma, Wayland** (Fedora, newest Ubuntu, openSUSE Tumbleweed) | Works, tested automatically |
-| **Sway** (Ubuntu 24.04, Debian 13, Arch Linux) | Works, tested automatically |
-| **labwc, Wayfire, river** (Arch Linux) | Works, tested automatically |
-| **Windows 11** | Works, first version, not yet tried with a real graphics card |
-| **Windows 10** | Should work, not tested |
-| **Other Wayland desktops with `wlr-layer-shell`** (niri, COSMIC) | Should work, not tested |
-| **GNOME, X11 desktops** (Cinnamon, XFCE) | Not yet |
+[![Tests on every system](https://img.shields.io/github/actions/workflow/status/Ftoy99/dynb/ci.yml?branch=main&style=for-the-badge&label=tests%20on%20every%20system)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml?query=branch%3Amain)
 
-"Tested automatically" means that DynB is started there and each background has to show on the screen. This runs on every change (Hyprland: before a release, on a PC with a graphics card), and a release is only published when the files people download pass on every one of these systems. Run it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
+<table>
+<tr><th colspan="2" align="left">🟢 Works, tested automatically</th></tr>
+<tr><td><img alt="Hyprland" src="https://img.shields.io/badge/Hyprland-1f1b2e?style=for-the-badge&amp;logo=hyprland&amp;logoColor=white"></td><td><img alt="Arch Linux" src="https://img.shields.io/badge/Arch_Linux-1793D1?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white"> used every day</td></tr>
+<tr><td><img alt="KDE Plasma" src="https://img.shields.io/badge/KDE_Plasma-1f1b2e?style=for-the-badge&amp;logo=kdeplasma&amp;logoColor=white"> on Wayland</td><td><img alt="Fedora" src="https://img.shields.io/badge/Fedora-51A2DA?style=for-the-badge&amp;logo=fedora&amp;logoColor=white"> <img alt="Ubuntu newest" src="https://img.shields.io/badge/Ubuntu_newest-E95420?style=for-the-badge&amp;logo=ubuntu&amp;logoColor=white"> <img alt="openSUSE" src="https://img.shields.io/badge/openSUSE-73BA25?style=for-the-badge&amp;logo=opensuse&amp;logoColor=white"></td></tr>
+<tr><td><img alt="Sway" src="https://img.shields.io/badge/Sway-1f1b2e?style=for-the-badge&amp;logo=sway&amp;logoColor=white"></td><td><img alt="Ubuntu 24.04" src="https://img.shields.io/badge/Ubuntu_24.04-E95420?style=for-the-badge&amp;logo=ubuntu&amp;logoColor=white"> <img alt="Debian 13" src="https://img.shields.io/badge/Debian_13-A81D33?style=for-the-badge&amp;logo=debian&amp;logoColor=white"> <img alt="Arch Linux" src="https://img.shields.io/badge/Arch_Linux-1793D1?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white"></td></tr>
+<tr><td><img alt="labwc" src="https://img.shields.io/badge/labwc-1f1b2e?style=for-the-badge&amp;logo=wayland&amp;logoColor=white"> <img alt="Wayfire" src="https://img.shields.io/badge/Wayfire-1f1b2e?style=for-the-badge&amp;logo=wayland&amp;logoColor=white"> <img alt="river" src="https://img.shields.io/badge/river-1f1b2e?style=for-the-badge&amp;logo=wayland&amp;logoColor=white"></td><td><img alt="Arch Linux" src="https://img.shields.io/badge/Arch_Linux-1793D1?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white"></td></tr>
+<tr><th colspan="2" align="left">🟡 New or not tested yet</th></tr>
+<tr><td><img alt="Windows" src="https://img.shields.io/badge/Windows-1f1b2e?style=for-the-badge"></td><td><img alt="Windows 11" src="https://img.shields.io/badge/Windows_11-0078D4?style=for-the-badge"> works, not yet tried with a real graphics card<br><img alt="Windows 10" src="https://img.shields.io/badge/Windows_10-0078D4?style=for-the-badge"> should work, not tested</td></tr>
+<tr><td><img alt="niri" src="https://img.shields.io/badge/niri-1f1b2e?style=for-the-badge&amp;logo=niri&amp;logoColor=white"> <img alt="COSMIC" src="https://img.shields.io/badge/COSMIC-1f1b2e?style=for-the-badge&amp;logo=popos&amp;logoColor=white"></td><td>Should work, like other Wayland desktops with <code>wlr-layer-shell</code></td></tr>
+<tr><th colspan="2" align="left">⚪ Not supported yet</th></tr>
+<tr><td><img alt="GNOME" src="https://img.shields.io/badge/GNOME-1f1b2e?style=for-the-badge&amp;logo=gnome&amp;logoColor=white"> <img alt="Cinnamon" src="https://img.shields.io/badge/Cinnamon-1f1b2e?style=for-the-badge&amp;logo=cinnamon&amp;logoColor=white"> <img alt="XFCE" src="https://img.shields.io/badge/XFCE-1f1b2e?style=for-the-badge&amp;logo=xfce&amp;logoColor=white"></td><td>GNOME and desktops on X11</td></tr>
+</table>
+
+</div>
+
+> [!NOTE]
+> The 1.3.0 Linux download does not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. The next release fixes this; until then, [build it from source](#install) there.
+
+**How it is tested:** DynB is started on each system, and every background and the store have to show on the screen. This runs on every change (Hyprland: before a release, on a PC with a graphics card). The next releases are only published after their own Linux programs pass on every one of these systems.
+
+Try it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
 
 ## Backgrounds
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Make a draft release public: engine/tools/publish.sh vX.Y.Z
 # release.yml built and tested the files. This tests the same Linux file here too, on every
-# system (also Hyprland, which GitHub cannot run), signs it, and only then publishes.
+# system, newly prepared (also Hyprland, which GitHub cannot run), signs it, and only then
+# publishes. Run it with the tag checked out and nothing changed.
 # Stops at the first problem; the draft then stays private. Needs gh, Docker, python3 and the release key.
 set -euo pipefail
 tag=${1:?usage: publish.sh vX.Y.Z}
@@ -21,8 +22,11 @@ for file in "$f" "$zip"; do  # built by our release workflow, from this tag and 
 done
 tar -xzf "$f"
 [ "$(cat dynb/VERSION)" = "$tag" ]
-DYNB_BIN=dynb/engine/target/release/dynb "$root/engine/tools/test_systems.py"
+DYNB_BIN=dynb/engine/target/release/dynb "$root/engine/tools/test_systems.py" --fresh
 ssh-keygen -q -Y sign -n dynb-release -f "$key" "$f"
+# installed copies accept only this key
+sed -n 's/^RELEASE_KEYS="\(.*\)"$/dynb-release \1/p' "$root/engine/hyprland/ctl.sh" > keys
+ssh-keygen -Y verify -f keys -I dynb-release -n dynb-release -s "$f.sig" < "$f"
 gh release upload "$tag" "$f.sig" -R "$repo" --clobber
 gh release edit "$tag" -R "$repo" --draft=false
 echo "$tag is public"
