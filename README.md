@@ -65,6 +65,8 @@ CPU time per frame at 2560x1440 on a Ryzen 7 5800X. At 60 fps there are 16.7 ms 
 </div>
 
 > [!NOTE]
+> GNOME, XFCE and Cinnamon come with the next release, 1.3.0 does not run there yet.
+>
 > The 1.3.0 Linux download does not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. The next release fixes this; until then, [build it from source](#linux-build-from-source) there.
 
 <details>
