@@ -6,6 +6,7 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ### Added
 - A log of what DynB does (`dynb.log`, kept across restarts) for bug reports: the Open log button in the DynB window, or `ctl.sh log` on Linux.
+- GNOME, Cinnamon and XFCE, as a first version: without `wlr-layer-shell` the wallpaper is an X11 desktop window (on GNOME through XWayland). It covers XFCE's and Cinnamon's desktop icons; on GNOME the Overview keeps its own background, and only maximized X11 apps pause it.
 
 ### Changed
 - A source install at a release now downloads the release's signed programs instead of compiling them, so updates take seconds, and adding or removing a background needs no build. It still compiles for your own changes, on `main`, and where the download does not run; compiling is now several times faster, for a slightly bigger program.

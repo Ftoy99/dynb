@@ -4,8 +4,12 @@
 
 DYNB_DESKTOP_TEST is `kwin` (KDE Plasma; needs python3-gobject), `hyprland`, `niri` or `cosmic-comp` (need grim and
 kwin: they cannot start without a screen, so they run inside an invisible KDE), or the command
-that starts any desktop made with wlroots, such as `labwc` (needs grim).
+`gnome` (needs python3-gobject,
+python3-dbusmock and GTK 3), `xfce` or `cinnamon` (on the X server Xvfb; need ImageMagick, xdotool, xprop, xrandr,
+python3-gobject and GTK 3), or the command that starts any desktop made with wlroots, such as `labwc` (needs grim).
 On Sway it also plugs in, turns, resizes and unplugs screens (screens() below).
+The desktops without layer-shell (gnome, xfce, cinnamon) also get a maximized window, a pause and, on Xvfb, a
+second monitor (x11() below).
 test_systems.py runs it on every system in systems.json. DYNB_BIN picks the program, default engine/target/release/dynb. A starting DynB stops
 every other one it can see, so outside a container all of this runs in its own process
 namespace with its own HOME and XDG_RUNTIME_DIR: it never touches the running wallpaper.
@@ -24,6 +28,10 @@ NESTED = {
     "niri": (["niri", "-c"], "niri.kdl", "hotkey-overlay { skip-at-startup; }\n"),
     "cosmic-comp": (["cosmic-comp"], None, None),
 }
+XVFB = {"xfce": ["xfwm4", "xfdesktop"], "cinnamon": ["cinnamon", "nemo-desktop"]}
+# a window of another program, maximized, until it is killed
+MAXIMIZED = """import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk
+w = Gtk.Window(); w.maximize(); w.show_all(); Gtk.main()"""
 
 
 def wait(what, check, secs=90):
@@ -37,6 +45,19 @@ def wait(what, check, secs=90):
 
 def picture():
     """the whole screen as (bytes per pixel, pixel bytes)"""
+    if DESKTOP in XVFB:
+        ppm = subprocess.run(["import", "-window", "root", "-depth", "8", "ppm:-"], capture_output=True, check=True).stdout
+        return 3, ppm.split(b"\n", 3)[3]
+    if DESKTOP == "gnome":
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf, Gio, GLib
+        path = os.environ["XDG_RUNTIME_DIR"] + "/screen.png"
+        Gio.bus_get_sync(Gio.BusType.SESSION).call_sync(
+            "org.gnome.Shell.Screenshot", "/org/gnome/Shell/Screenshot", "org.gnome.Shell.Screenshot", "Screenshot",
+            GLib.Variant("(bbs)", (False, False, path)), None, 0, 10000, None)
+        image = GdkPixbuf.Pixbuf.new_from_file(path)
+        return image.get_n_channels(), image.get_pixels()
     if DESKTOP != "kwin":
         ppm = subprocess.run(["grim", "-t", "ppm", "-"], capture_output=True, check=True).stdout
         return 3, ppm.split(b"\n", 3)[3]
@@ -132,14 +153,106 @@ def screens(out):
     return None
 
 
+def x11(out, server):
+    """Without layer-shell only: a maximized window, pause, monitors, quit. Returns what went wrong, or None."""
+    usage = pathlib.Path(os.environ["XDG_RUNTIME_DIR"]) / "dynb/usage"
+
+    def fps():
+        lines = dict(l.split(" ", 1) for l in usage.read_text().splitlines()) if usage.exists() else {}
+        return [float(f) for f in lines.get("fps", "").split("/") if f]
+
+    def shows(what, check):
+        end = time.monotonic() + 30  # the figures are written every 3 s, more on a busy computer
+        while time.monotonic() < end:
+            if dynb.poll() is not None:
+                return f"DynB ended, {what}"
+            if check(fps()):
+                return None
+            time.sleep(0.5)
+        return f"{what}: fps {fps()}"
+
+    usage.unlink(missing_ok=True)
+    dynb = subprocess.Popen([BIN, "--preset", "koi_pond", "--fps", "30"], stdout=out, stderr=out)
+    if bad := shows("does not draw", lambda f: len(f) == 1 and f[0] > 0):
+        return bad
+    window = subprocess.Popen([sys.executable, "-c", MAXIMIZED], env={**os.environ, "GDK_BACKEND": "x11"}, stdout=out, stderr=out)
+    bad = shows("still draws under a maximized window", lambda f: f == [0])
+    window.kill()
+    window.wait()
+    if bad := bad or shows("does not go on after the window closed", lambda f: len(f) == 1 and f[0] > 0):
+        return bad
+    if DESKTOP in XVFB:  # clicks go through to the desktop and its menu
+        run = lambda *args: subprocess.run(args, capture_output=True, text=True, check=True).stdout
+        run("xdotool", "mousemove", "640", "300")
+        under = dict(l.split("=") for l in run("xdotool", "getmouselocation", "--shell").split())["WINDOW"]
+        if "dynb" in (who := run("xprop", "-id", under, "WM_CLASS")):
+            return f"the wallpaper catches clicks: {who}"
+    state = usage.parent / "state"  # paused, it stops writing the figures
+    for want in ("paused", "running"):
+        dynb.send_signal(signal.SIGUSR1)
+        wait(f"DynB to be {want}", lambda: state.read_text() == want, 10)
+    if DESKTOP in XVFB:
+        for args in (["a", "640/170x720/190+0+0", "screen"], ["b", "640/170x720/190+640+0", "none"]):
+            subprocess.run(["xrandr", "--setmonitor", *args], check=True)
+        if bad := shows("not on both monitors", lambda f: len(f) == 2 and min(f) > 0):
+            return bad
+        if colours() < PICTURE:
+            return "two monitors: no background"
+        subprocess.run(["xrandr", "--delmonitor", "b"], check=True)
+        if bad := shows("a monitor was unplugged", lambda f: len(f) == 1 and f[0] > 0):
+            return bad
+    dynb.send_signal(signal.SIGTERM)
+    dynb.wait(10)
+    said = ["drawing through X11", "added:", "paused (ctl.sh", "resumed (ctl.sh"]
+    if server:  # the X server goes away under a running DynB: the log says so
+        said += ["screen b added: 640x720", "screen b removed", "stopped: lost the connection"]
+        usage.unlink(missing_ok=True)
+        dynb = subprocess.Popen([BIN, "--preset", "koi_pond"], stdout=out, stderr=out)
+        if bad := shows("does not draw", lambda f: f and f[0] > 0):
+            return bad
+        server.kill()
+        dynb.wait(10)
+    text = (pathlib.Path(os.environ["HOME"]) / ".local/state/dynb/dynb.log").read_text()
+    if missing := [line for line in said if line not in text]:
+        return f"dynb.log lacks {missing}:\n{text[-3000:]}"
+    return None
+
+
 def inside(tmp):
     """runs in the sealed-off session, prints what it saw as JSON"""
     run_dir = pathlib.Path(os.environ["XDG_RUNTIME_DIR"])
     log = open(tmp / "desktop.log", "w")
     socket = lambda pattern: wait("the desktop", lambda: next((p for p in run_dir.glob(pattern) if p.is_socket()), None)).name
     inner = DESKTOP == "kwin" or DESKTOP in NESTED
-    subprocess.Popen(KWIN if inner else shlex.split(DESKTOP), stdout=log, stderr=log)
-    os.environ["WAYLAND_DISPLAY"] = socket("wl-test" if inner else "wayland-*")
+    start = lambda *args: subprocess.Popen(args, stdout=log, stderr=log)
+    server = None
+    if DESKTOP in XVFB:
+        server = start("Xvfb", ":99", "-screen", "0", "1280x720x24")
+        os.environ.update(DISPLAY=":99", XDG_SESSION_TYPE="x11")  # Cinnamon asks
+        wait("the X server", lambda: pathlib.Path("/tmp/.X11-unix/X99").is_socket())
+        for program in XVFB[DESKTOP]:  # the window manager, then the desktop with its icons
+            start(program)
+            prop = "_NET_SUPPORTING_WM_CHECK" if program == XVFB[DESKTOP][0] else "_NET_CLIENT_LIST"
+            wait(program, lambda: b"0x" in subprocess.run(["xprop", "-root", prop], capture_output=True).stdout)
+            time.sleep(3)
+    elif DESKTOP == "gnome":  # it needs a system bus with a login manager: pretend ones
+        bus = f"unix:path={run_dir}/system-bus"
+        start("dbus-daemon", "--session", f"--address={bus}", "--nofork")
+        os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = bus
+        wait("the system bus", lambda: (run_dir / "system-bus").is_socket())
+        start(sys.executable, "-m", "dbusmock", "--system", "--template", "logind")
+        time.sleep(2)
+        start("gnome-shell", "--headless", "--virtual-monitor", "1280x720", "--unsafe-mode")
+        os.environ["WAYLAND_DISPLAY"] = socket("wayland-*")
+        auth = wait("Xwayland", lambda: next(run_dir.glob(".mutter-Xwaylandauth.*"), None))
+        os.environ.update(DISPLAY=":0", XAUTHORITY=str(auth))
+        time.sleep(8)
+        subprocess.run(["gdbus", "call", "--session", "-d", "org.gnome.Shell", "-o", "/org/gnome/Shell",  # it starts in the overview
+                        "-m", "org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>"], check=True, capture_output=True)
+        time.sleep(5)  # its notifications go away
+    else:
+        start(*(KWIN if inner else shlex.split(DESKTOP)))
+        os.environ["WAYLAND_DISPLAY"] = socket("wl-test" if inner else "wayland-*")
     if DESKTOP in NESTED:
         command, config, plain = NESTED[DESKTOP]
         if config:
@@ -186,6 +299,11 @@ def inside(tmp):
         store.wait()
         time.sleep(1)
         seen["screens"] = screens(out)
+    if DESKTOP == "gnome" or DESKTOP in XVFB:
+        store.kill()
+        store.wait()
+        time.sleep(1)
+        seen["screens"] = x11(out, server)
     print("SEEN " + json.dumps(seen), flush=True)
 
 

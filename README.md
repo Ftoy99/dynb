@@ -54,11 +54,12 @@ CPU time per frame at 2560x1440 on a Ryzen 7 5800X. At 60 fps there are 16.7 ms 
 <tr><td><img alt="Sway" src="https://img.shields.io/badge/Sway-1f1b2e?style=for-the-badge&amp;logo=sway&amp;logoColor=white"></td><td><img alt="Ubuntu 24.04" src="https://img.shields.io/badge/Ubuntu_24.04-E95420?style=for-the-badge&amp;logo=ubuntu&amp;logoColor=white"> <img alt="Debian 13" src="https://img.shields.io/badge/Debian_13-A81D33?style=for-the-badge&amp;logo=debian&amp;logoColor=white"> <img alt="Arch Linux" src="https://img.shields.io/badge/Arch_Linux-1793D1?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white"></td></tr>
 <tr><td><img alt="labwc" src="https://img.shields.io/badge/labwc-1f1b2e?style=for-the-badge&amp;logo=wayland&amp;logoColor=white"> <img alt="Wayfire" src="https://img.shields.io/badge/Wayfire-1f1b2e?style=for-the-badge&amp;logo=wayland&amp;logoColor=white"> <img alt="river" src="https://img.shields.io/badge/river-1f1b2e?style=for-the-badge&amp;logo=wayland&amp;logoColor=white"></td><td><img alt="Arch Linux" src="https://img.shields.io/badge/Arch_Linux-1793D1?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white"></td></tr>
 <tr><td><img alt="niri" src="https://img.shields.io/badge/niri-1f1b2e?style=for-the-badge&amp;logo=niri&amp;logoColor=white"></td><td><img alt="Arch Linux" src="https://img.shields.io/badge/Arch_Linux-1793D1?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white"></td></tr>
+<tr><td><img alt="GNOME" src="https://img.shields.io/badge/GNOME-1f1b2e?style=for-the-badge&amp;logo=gnome&amp;logoColor=white"></td><td><img alt="Fedora" src="https://img.shields.io/badge/Fedora-51A2DA?style=for-the-badge&amp;logo=fedora&amp;logoColor=white"> the Overview shows GNOME's own background; pauses only behind X11 windows</td></tr>
+<tr><td><img alt="XFCE" src="https://img.shields.io/badge/XFCE-1f1b2e?style=for-the-badge&amp;logo=xfce&amp;logoColor=white"></td><td><img alt="Ubuntu 24.04" src="https://img.shields.io/badge/Ubuntu_24.04-E95420?style=for-the-badge&amp;logo=ubuntu&amp;logoColor=white"> covers the desktop icons</td></tr>
+<tr><td><img alt="Cinnamon" src="https://img.shields.io/badge/Cinnamon-1f1b2e?style=for-the-badge&amp;logo=cinnamon&amp;logoColor=white"></td><td><img alt="Debian 13" src="https://img.shields.io/badge/Debian_13-A81D33?style=for-the-badge&amp;logo=debian&amp;logoColor=white"> on X11, covers the desktop icons</td></tr>
 <tr><th colspan="2" align="left">🟡 New or not tested yet</th></tr>
 <tr><td><img alt="Windows" src="https://img.shields.io/badge/Windows-1f1b2e?style=for-the-badge"></td><td><img alt="Windows 11" src="https://img.shields.io/badge/Windows_11-0078D4?style=for-the-badge"> works, every change is tested on Windows Server 2025, which has the same core. Not yet tried with a real graphics card<br><img alt="Windows 10" src="https://img.shields.io/badge/Windows_10-0078D4?style=for-the-badge"> should work. Not tested itself, only on Windows Server 2022, which is close to it</td></tr>
 <tr><td><img alt="COSMIC" src="https://img.shields.io/badge/COSMIC-1f1b2e?style=for-the-badge&amp;logo=popos&amp;logoColor=white"></td><td>Works on its own, but COSMIC's wallpaper program covers DynB if it starts after it; picking a background in DynB again brings it back</td></tr>
-<tr><th colspan="2" align="left">⚪ Not supported yet</th></tr>
-<tr><td><img alt="GNOME" src="https://img.shields.io/badge/GNOME-1f1b2e?style=for-the-badge&amp;logo=gnome&amp;logoColor=white"> <img alt="Cinnamon" src="https://img.shields.io/badge/Cinnamon-1f1b2e?style=for-the-badge&amp;logo=cinnamon&amp;logoColor=white"> <img alt="XFCE" src="https://img.shields.io/badge/XFCE-1f1b2e?style=for-the-badge&amp;logo=xfce&amp;logoColor=white"></td><td>GNOME and desktops on X11</td></tr>
 </table>
 
 </div>
@@ -79,7 +80,7 @@ Try it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a
 
 ### Linux: download
 
-You need a Wayland desktop listed under [Where it runs](#where-it-runs), a graphics card with OpenGL ES 3, and `curl`, `python3` and `ssh-keygen` (from openssh, checks updates). `wl-clipboard` and `libnotify` are used for copying benchmarks and for notifications. The tray icon needs a system tray, for example Waybar's tray module.
+You need a desktop listed under [Where it runs](#where-it-runs), a graphics card with OpenGL ES 3, and `curl`, `python3` and `ssh-keygen` (from openssh, checks updates). `wl-clipboard` and `libnotify` are used for copying benchmarks and for notifications. The tray icon needs a system tray, for example Waybar's tray module.
 
 Get `dynb-vX.Y.Z-linux-x86_64.tar.gz` from the [latest release](https://github.com/Ftoy99/dynb/releases/latest), then:
 
@@ -104,6 +105,15 @@ end)
 ```
 
 </details>
+
+On GNOME, Cinnamon or XFCE, save this as `~/.config/autostart/dynb.desktop`:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=DynB
+Exec=sh -c "exec ~/dynb/engine/hyprland/run.sh"
+```
 
 ### Linux: Arch package
 

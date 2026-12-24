@@ -7,9 +7,9 @@
     engine/tools/test_systems.py --list
 
 To add a system, add an entry to systems.json: a name, a Docker image, the desktop to start
-(`kwin`, `hyprland`, `niri`, `cosmic-comp`, or the command of any desktop made with wlroots, such as `labwc`) and the
-command that installs what is needed. Each system starts DynB in that desktop, without a
-screen or graphics card, and checks that every background shows on the screen, one after
+(`kwin`, `hyprland`, `niri`, `cosmic-comp`, `gnome`, `xfce`, `cinnamon`, or the command of any desktop made with
+wlroots, such as `labwc`) and the command that installs what is needed. Each system starts DynB in that
+desktop, without a screen or graphics card, and checks that every background shows on the screen, one after
 another (test_desktop.py). The program is built once, on an old system, so it runs on all of
 them; DYNB_BIN=path tests a ready one instead. The first run downloads the images. KDE needs
 a graphics device to exist (/dev/dri), even a pretend one; Hyprland needs a real one, and what runs inside
