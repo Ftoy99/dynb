@@ -47,6 +47,7 @@ DynB comes with Koi Pond. The others are one click away in the [store](#store).
 | <img src="docs/media/sky_isles.webp" width="320"> | **Sky Isles** | Cartoon islands floating over the clouds: waterfalls, a village, a steampunk mountain, a windmill and sparkling blue trees. Koi, balloons, biplanes and a whale pass by. Day and night. | 0.11 ms |
 | <img src="docs/media/space.webp" width="320"> | **Space** | Night over mountains and a lake: a slowly turning sky, constellations, galaxies, a black hole, meteor showers, aurora and an observatory with a laser guide star. | 0.07 ms |
 | <img src="docs/media/opal.webp" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds that flow into each other under twinkling specks. The lightest one. | 0.01 ms |
+| <img src="docs/media/red_eclipse.webp" width="320"> | **Red Eclipse** | A sun in eclipse sets behind dark hills under a painted crimson sky: every brush stroke drifts, and a still lake mirrors it all. Now and then the strokes gather into something vast. | 0.08 ms |
 
 At 2560x1440 on a Ryzen 7 5800X (`ctl.sh bench-all`). At 60 fps there are 16.7 ms for each frame.
 

@@ -4,6 +4,9 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- Red Eclipse background: a sun in eclipse behind dark hills, under a painted crimson sky whose brush strokes drift and mirror in a lake.
+
 ### Changed
 - Space: 28% less video memory once running (2560x1440: 187 to 136 MB), with the same look.
 
