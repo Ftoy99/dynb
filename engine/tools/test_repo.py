@@ -9,7 +9,7 @@ ALLOWED = [re.compile(p) for p in (
     r"backgrounds/\w+/(manifest\.json|preview\.png)", r"backgrounds/\w+/src/(\w+/)?\w+\.(rs|frag|vert|glsl)",
     r"backgrounds/\w+/assets/\w+\.png",
     r"engine/(build\.rs|Cargo\.(toml|lock)|\.cargo/config\.toml)", r"engine/src/(\w+/)*\w+\.rs", r"engine/store/(Cargo\.toml|src/\w+\.rs)",
-    r"engine/hyprland/\w+\.sh", r"engine/tools/\w+\.py",
+    r"engine/hyprland/\w+\.sh", r"engine/tools/(\w+\.py|systems\.json)",
     r"engine/template/(manifest\.json|preview\.png|src/mod\.rs|assets/\.keep)",
     r"packaging/aur/[\w-]+/(PKGBUILD|\.SRCINFO)", r"packaging/windows/\w+\.py",
 )]

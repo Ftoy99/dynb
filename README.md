@@ -40,12 +40,16 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 
 | | Status |
 |---|---|
-| **Hyprland** (Arch Linux) | Works, used every day |
+| **Hyprland** (Arch Linux) | Works, used every day and tested automatically |
+| **KDE Plasma, Wayland** (Fedora, newest Ubuntu, openSUSE Tumbleweed) | Works, tested automatically |
+| **Sway** (Ubuntu 24.04, Debian 13, Arch Linux) | Works, tested automatically |
+| **labwc, Wayfire, river** (Arch Linux) | Works, tested automatically |
 | **Windows 11** | Works, first version, not yet tried with a real graphics card |
 | **Windows 10** | Should work, not tested |
-| **Sway, KDE Plasma (Wayland)** | Should work, not tested |
-| **Ubuntu, Fedora, Debian with Hyprland** | Should work, not tested |
-| **GNOME** | Not yet |
+| **Other Wayland desktops with `wlr-layer-shell`** (niri, COSMIC) | Should work, not tested |
+| **GNOME, X11 desktops** (Cinnamon, XFCE) | Not yet |
+
+"Tested automatically" means that every change starts DynB there and checks that each background shows on the screen, without a graphics card. Run it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
 
 ## Backgrounds
 
@@ -207,7 +211,7 @@ To optimise, paste the copied table into an AI assistant together with the backg
 
 ## Requirements
 
-- Hyprland, or another wlroots-based Wayland compositor with `wlr-layer-shell`
+- Linux: a Wayland desktop with `wlr-layer-shell`, see [Where it runs](#where-it-runs). Windows: see [Windows](#windows-new)
 - A GPU with OpenGL ES 2/3 (EGL)
 - Rust toolchain (stable `cargo`), to build from source (not needed for a prebuilt release)
 - `git`, `curl`, `ssh-keygen` (openssh, verifies updates)

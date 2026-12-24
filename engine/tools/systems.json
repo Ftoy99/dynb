@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Arch Hyprland", "image": "archlinux:latest", "desktop": "hyprland",
+    "setup": "pacman -Syu --noconfirm --needed python dbus hyprland kwin grim mesa libglvnd wayland fontconfig"
+  },
+  {
+    "name": "Fedora KDE", "image": "fedora:latest", "desktop": "kwin",
+    "setup": "dnf install -qy --setopt=install_weak_deps=False python3-gobject-base dbus-daemon kwin-wayland mesa-dri-drivers mesa-libEGL libglvnd-gles libwayland-egl fontconfig"
+  },
+  {
+    "name": "Ubuntu newest KDE", "image": "ubuntu:rolling", "desktop": "kwin",
+    "setup": "apt-get update -q && apt-get install -qy --no-install-recommends python3-gi dbus-daemon kwin-wayland kwin-common libegl1 libgles2 libgl1-mesa-dri libwayland-egl1 libfontconfig1 libdbus-1-3 libxkbcommon0"
+  },
+  {
+    "name": "openSUSE KDE", "image": "opensuse/tumbleweed:latest", "desktop": "kwin",
+    "setup": "zypper -n ref && zypper -n in --no-recommends python3-gobject dbus-1-daemon kwin6 Mesa-dri Mesa-libEGL1 'libGLESv2.so.2()(64bit)' libwayland-egl1 fontconfig"
+  },
+  {
+    "name": "Ubuntu 24.04 Sway", "image": "ubuntu:24.04", "desktop": "sway --unsupported-gpu -c /dev/null",
+    "setup": "apt-get update -q && apt-get install -qy --no-install-recommends python3 dbus-daemon sway grim libegl1 libgles2 libgl1-mesa-dri libwayland-egl1 libfontconfig1 libdbus-1-3 libxkbcommon0"
+  },
+  {
+    "name": "Debian 13 Sway", "image": "debian:13", "desktop": "sway --unsupported-gpu -c /dev/null",
+    "setup": "apt-get update -q && apt-get install -qy --no-install-recommends python3 dbus-daemon sway grim libegl1 libgles2 libgl1-mesa-dri libwayland-egl1 libfontconfig1 libdbus-1-3 libxkbcommon0"
+  },
+  {
+    "name": "Arch Sway", "image": "archlinux:latest", "desktop": "sway --unsupported-gpu -c /dev/null",
+    "setup": "pacman -Syu --noconfirm --needed python dbus sway grim mesa libglvnd wayland fontconfig"
+  },
+  {
+    "name": "Arch labwc", "image": "archlinux:latest", "desktop": "labwc",
+    "setup": "pacman -Syu --noconfirm --needed python dbus labwc grim mesa libglvnd wayland fontconfig"
+  },
+  {
+    "name": "Arch Wayfire", "image": "archlinux:latest", "desktop": "wayfire",
+    "setup": "pacman -Syu --noconfirm --needed python dbus wayfire grim mesa libglvnd wayland fontconfig"
+  },
+  {
+    "name": "Arch river", "image": "archlinux:latest", "desktop": "river",
+    "setup": "pacman -Syu --noconfirm --needed python dbus river-classic grim mesa libglvnd wayland fontconfig"
+  }
+]

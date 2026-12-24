@@ -57,6 +57,41 @@ jobs:
           DYNB_INSTALL_TEST: 1
         run: python3 -m unittest discover -v -s engine/tools -p test_install.py
 
+  # every system in engine/tools/systems.json: does the wallpaper show?
+  systems:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev \
+            libgl-dev libdbus-1-dev libfontconfig-dev
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+
+      - name: Build as for a release
+        working-directory: engine
+        run: cargo build --release --locked -p dynb
+
+      # KDE needs a graphics device to exist: this one is pretend
+      - name: Pretend graphics device
+        run: |
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          sudo modprobe vgem
+          ls -l /dev/dri
+
+      - name: Test on every system
+        run: DYNB_BIN=engine/target/release/dynb engine/tools/test_systems.py
+
   windows:
     runs-on: windows-latest
     steps:
