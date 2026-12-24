@@ -11,6 +11,15 @@
       "default": true
     },
     {
+      "id": "banner_tide",
+      "name": "Banner Tide",
+      "description": "An oil painting that moves: ships full of soldiers row under great burnt banners toward a glowing temple by the sea. Clouds and waves drift in thick brush strokes, the cloth waves, wreckage floats by.",
+      "author": "Ftoy99",
+      "version": "1.0.0",
+      "min_dynb": "1.2.1",
+      "default": false
+    },
+    {
       "id": "event_horizon",
       "name": "Event Horizon",
       "description": "A black hole tears a broken planet apart into its bent, flowing disk. Every few minutes the disk flares and a jet shoots out.",

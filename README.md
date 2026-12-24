@@ -49,6 +49,7 @@ DynB comes with Koi Pond. The others are one click away in the [store](#store).
 | <img src="docs/media/opal.webp" width="320"> | **Opal** | Pastel liquid marble: teal, mint, peach, pink and violet folds that flow into each other under twinkling specks. The lightest one. | 0.01 ms |
 | <img src="docs/media/red_eclipse.webp" width="320"> | **Red Eclipse** | A sun in eclipse sets behind dark hills under a painted crimson sky: every brush stroke drifts, and a still lake mirrors it all. Now and then the strokes gather into something vast. | 0.08 ms |
 | <img src="docs/media/event_horizon.webp" width="320"> | **Event Horizon** | A black hole tears a broken planet apart: its glowing core, fire and rocks stream into a bent, flowing disk. Every few minutes a piece falls in and a jet shoots out. | 0.02 ms |
+| <img src="docs/media/banner_tide.webp" width="320"> | **Banner Tide** | An oil painting that moves: ships full of soldiers row under great burnt banners toward a glowing temple by the sea. The cloth waves and wreckage floats by. | 0.03 ms |
 
 At 2560x1440 on a Ryzen 7 5800X (`ctl.sh bench-all`). At 60 fps there are 16.7 ms for each frame.
 
