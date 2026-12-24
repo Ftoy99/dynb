@@ -36,6 +36,17 @@ Koi gliding under lily pads. A city waking up at sunrise. A night sky that reall
 
 [^1]: Ryzen 7 5800X and Radeon RX 6650 XT, measured with `ctl.sh bench`. Numbers for every background are [below](#backgrounds).
 
+## Where it runs
+
+| | Status |
+|---|---|
+| **Hyprland** (Arch Linux) | Works, used every day |
+| **Windows 11** | Works, first version, not yet tried with a real graphics card |
+| **Windows 10** | Should work, not tested |
+| **Sway, KDE Plasma (Wayland)** | Should work, not tested |
+| **Ubuntu, Fedora, Debian with Hyprland** | Should work, not tested |
+| **GNOME** | Not yet |
+
 ## Backgrounds
 
 DynB comes with Koi Pond. The others are one click away in the [store](#store).
