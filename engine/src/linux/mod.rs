@@ -720,11 +720,11 @@ impl Desktop {
             Desktop::X11(x) => {
                 if !listen {
                     sleep(wake_fd, -1, timeout);
-                    return true;
-                }
-                if !x.pending() {
+                } else if !x.pending() {
                     sleep(wake_fd, x.fd(), timeout);
                 }
+                // after every sleep: X has no frame callbacks that would make the loop listen,
+                // so on a computer that keeps up, events would never be read
                 x.dispatch(app);
                 true
             }
