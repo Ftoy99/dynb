@@ -12,7 +12,7 @@ itself gets its own settings folder. test_desktop.py is the same for Linux.
 import ctypes, os, pathlib, struct, subprocess, sys, tempfile, time, unittest, zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-PICTURE = 500  # colours, as in test_desktop.py: the plain desktop has a few, a background more than 1000
+PLAIN, PICTURE = 250, 500  # colours: a one-colour desktop has up to 200 from its icons, a background more than 1000
 STORE = 25  # percent of the screen its window has to cover
 HALVES = ((200, 30, 120), (20, 140, 90))  # the "old wallpaper": left and right half (red, green, blue)
 
@@ -29,7 +29,7 @@ def same(a, b):
 
 def plain(s):
     """is this our two-coloured wallpaper? (some room for icons and Windows' own watermark)"""
-    return len(set(s)) < 100 and all(sum(max(abs(a - b) for a, b in zip(p, c)) < 8 for p in s) > 0.35 * len(s) for c in HALVES)
+    return len(set(s)) < PLAIN and all(sum(max(abs(a - b) for a, b in zip(p, c)) < 8 for p in s) > 0.35 * len(s) for c in HALVES)
 
 
 def bmp(path, w, h):
@@ -134,8 +134,8 @@ class Windows:
         """is there a top-level window of this class? (a wallpaper in the desktop is a child)"""
         return bool(self.user.FindWindowW(cls, None))
 
-    def close(self, cls):
-        if hwnd := self.user.FindWindowW(cls, None):
+    def close(self, cls=None, title=None):
+        if hwnd := self.user.FindWindowW(cls, title):
             self.user.PostMessageW(hwnd, 0x10, 0, 0)  # WM_CLOSE
 
     def minimise_all(self):
@@ -199,6 +199,7 @@ def main(folder, out):
     try:
         bmp(tmp / "old.bmp", win.w, win.h)
         win.set_wallpaper(str(tmp / "old.bmp"))
+        win.close(title="System Properties")  # GitHub's machines start with a message about the paging file
         win.minimise_all()
         time.sleep(5)
         empty = look("0-empty")
