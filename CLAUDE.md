@@ -22,4 +22,4 @@ Reuse `engine/src/api` helpers, no new crates, no options or layers nobody asked
 
 ## Keep the repo clean
 
-Only finished work is committed: no drafts, screenshots, logs, benchmark results or notes. `python3 -m unittest discover engine/tools` fails on stray, oversized or unused files; CI runs it on every push. Add a preview image once, when the background is final, because every version stays in the history.
+Only finished work is committed: no drafts, screenshots, logs, benchmark results or notes. `python3 -m unittest discover engine/tools` fails on stray, oversized or unused files; CI runs it on every push to `main` and on pull requests. Add a preview image once, when the background is final, because every version stays in the history.

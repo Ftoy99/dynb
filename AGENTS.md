@@ -23,6 +23,8 @@ hyprctl version                          # Hyprland running (other wlroots compo
 cargo --version && rustc --version       # Rust stable toolchain
 git --version
 curl --version | head -1
+python3 --version                        # ctl.sh uses it to list and update
+command -v ssh-keygen                    # openssh, verifies updates
 command -v wl-copy                       # wl-clipboard
 command -v notify-send                   # libnotify
 pkg-config --exists wayland-client egl glesv2 xkbcommon && echo ok   # build libs
@@ -32,9 +34,9 @@ If something is missing, tell the user the package names. Typical:
 
 | Distro | Command |
 |---|---|
-| Arch | `sudo pacman -S --needed rust git curl openssh wl-clipboard libnotify wayland libxkbcommon mesa pkgconf` |
-| Debian/Ubuntu | `sudo apt install git curl openssh-client wl-clipboard libnotify-bin libwayland-dev libxkbcommon-dev libegl-dev libgles-dev pkg-config` plus Rust from rustup |
-| Fedora | `sudo dnf install rust cargo git curl openssh wl-clipboard libnotify wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGLES-devel pkgconf-pkg-config` |
+| Arch | `sudo pacman -S --needed rust git curl python openssh wl-clipboard libnotify wayland libxkbcommon mesa pkgconf` |
+| Debian/Ubuntu | `sudo apt install git curl python3 openssh-client wl-clipboard libnotify-bin libwayland-dev libxkbcommon-dev libegl-dev libgles-dev pkg-config` plus Rust from rustup |
+| Fedora | `sudo dnf install rust cargo git curl python3 openssh wl-clipboard libnotify wayland-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGLES-devel pkgconf-pkg-config` |
 
 A system tray host (for example Waybar with the `tray` module) is needed to see the tray icon. Check: `pgrep -x waybar` or ask the user what bar they use.
 

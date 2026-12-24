@@ -16,19 +16,19 @@ body:
     id: version
     attributes:
       label: DynB version and background
-      placeholder: "v1.2.0, Koi Pond"
+      placeholder: "v1.3.0, Koi Pond"
     validations:
       required: true
   - type: input
     id: system
     attributes:
-      label: Compositor, GPU and monitors
-      placeholder: "Hyprland 0.52, RX 6650 XT, 2x 2560x1440 at 144 and 60 Hz"
+      label: System, graphics card and monitors
+      placeholder: "Arch Linux with Hyprland 0.52 (or Windows 11), RX 6650 XT, 2x 2560x1440 at 144 and 60 Hz"
     validations:
       required: true
   - type: textarea
     id: log
     attributes:
       label: Log or benchmark
-      description: "`$XDG_RUNTIME_DIR/dynb/rust.log`, or for slowness the table from `ctl.sh bench-copy`."
+      description: 'Linux: `$XDG_RUNTIME_DIR/dynb/rust.log`. Windows: `%LOCALAPPDATA%\dynb\run\rust.log`. For slowness on Linux, the table from `ctl.sh bench-copy`.'
       render: text

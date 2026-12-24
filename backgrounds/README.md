@@ -21,6 +21,9 @@ the store updates DynB first.
 
 ## Quick start
 
+You need DynB built from source on Linux (see the main [README](../README.md#linux-build-from-source));
+`ctl.sh` is `engine/hyprland/ctl.sh`.
+
     engine/hyprland/ctl.sh new my_bg "My Background"   # copy engine/template, build
     engine/hyprland/ctl.sh preview my_bg [secs]       # render a PNG at 1920x1080
     engine/hyprland/ctl.sh use my_bg                  # run it as the wallpaper

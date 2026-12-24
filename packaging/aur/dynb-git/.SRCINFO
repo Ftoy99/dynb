@@ -1,5 +1,5 @@
 pkgbase = dynb-git
-	pkgdesc = DynB: Dynamic Backgrounds, animated live wallpapers for Hyprland and wlroots compositors
+	pkgdesc = DynB: Dynamic Backgrounds, animated live wallpapers for Hyprland and other Wayland desktops
 	pkgver = 1.0.0.r0.g12af40b
 	pkgrel = 1
 	url = https://github.com/Ftoy99/dynb
