@@ -198,7 +198,10 @@ impl Gpu {
             g.uniform_1_i32(g.get_uniform_location(prog, "u_dark").as_ref(), 1);
             // asking for a name waits for the driver, so only once
             let uni = ["u_t", "u_night", "u_size"].map(|n| g.get_uniform_location(prog, n));
-            Gpu { prog, vao, vbo, tex: [0, 1].map(|m| sheets(g, m)), uni }
+            // most of the start time is PNG decoding: day and night side by side
+            let night = std::thread::spawn(|| pixels(1));
+            let decoded = [pixels(0), night.join().expect("sheets")];
+            Gpu { prog, vao, vbo, tex: decoded.map(|p| sheets(g, p)), uni }
         }
     }
     pub fn draw(&self, g: &Context, env: &Env, out: &mut Out) {
@@ -245,8 +248,24 @@ fn bytes<T: Copy>(v: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
 }
 
-/// All day (0) or night (1) sheets as one texture array, alpha premultiplied.
-unsafe fn sheets(g: &Context, mode: usize) -> glow::Texture {
+/// The day (0) or night (1) sheets as pixels, alpha premultiplied.
+fn pixels(mode: usize) -> Vec<Vec<u8>> {
+    let one = |s: &[&[u8]; 2]| {
+        let mut r = png::Decoder::new(std::io::Cursor::new(s[mode])).read_info().expect("sheet");
+        let mut px = vec![0u8; r.output_buffer_size().expect("sheet size")];
+        let info = r.next_frame(&mut px).expect("sheet data");
+        assert!(info.color_type == png::ColorType::Rgba && (info.width as i32, info.height as i32) == super::sprites::SIZE, "sheet format");
+        for p in px.as_chunks_mut::<4>().0 {
+            let a = p[3] as u32;
+            (0..3).for_each(|i| p[i] = ((p[i] as u32 * a + 127) / 255) as u8);
+        }
+        px
+    };
+    SHEETS.iter().map(one).collect()
+}
+
+/// Decoded sheets of one kind as one texture array.
+unsafe fn sheets(g: &Context, pixels: Vec<Vec<u8>>) -> glow::Texture {
     const W: i32 = super::sprites::SIZE.0;
     const H: i32 = super::sprites::SIZE.1;
     unsafe {
@@ -254,16 +273,8 @@ unsafe fn sheets(g: &Context, mode: usize) -> glow::Texture {
         g.bind_texture(glow::TEXTURE_2D_ARRAY, Some(t));
         g.tex_storage_3d(glow::TEXTURE_2D_ARRAY, 3, glow::RGBA8, W, H, SHEETS.len() as i32);
         g.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-        for (n, s) in SHEETS.iter().enumerate() {
-            let mut r = png::Decoder::new(std::io::Cursor::new(s[mode])).read_info().expect("sheet");
-            let mut px = vec![0u8; r.output_buffer_size().expect("sheet size")];
-            let info = r.next_frame(&mut px).expect("sheet data");
-            assert!(info.color_type == png::ColorType::Rgba && info.width as i32 == W && info.height as i32 == H, "sheet format");
-            for p in px.as_chunks_mut::<4>().0 {
-                let a = p[3] as u32;
-                (0..3).for_each(|i| p[i] = ((p[i] as u32 * a + 127) / 255) as u8);
-            }
-            g.tex_sub_image_3d(glow::TEXTURE_2D_ARRAY, 0, 0, 0, n as i32, W, H, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&px)));
+        for (n, px) in pixels.iter().enumerate() {
+            g.tex_sub_image_3d(glow::TEXTURE_2D_ARRAY, 0, 0, 0, n as i32, W, H, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(px)));
         }
         g.generate_mipmap(glow::TEXTURE_2D_ARRAY);
         for (k, v) in [
