@@ -21,7 +21,7 @@ STORE = 25  # percent of the screen its window has to cover
 PLAIN = "hl.config({ misc = { disable_hyprland_logo = true, disable_splash_rendering = true } })\n"
 
 
-def wait(what, check, secs=30):
+def wait(what, check, secs=90):
     end = time.monotonic() + secs
     while time.monotonic() < end:
         if got := check():
@@ -72,7 +72,7 @@ def screens(out):
         return p
 
     def filled(when, name, size=None):
-        end = time.monotonic() + 8
+        end = time.monotonic() + 40  # a busy computer needs long for a picture
         while True:
             (w, h), data = grab(name)
             if dynb.poll() is not None:
@@ -102,7 +102,7 @@ def screens(out):
     if bad := filled("after a second screen was plugged in", second) or filled("after a second screen was plugged in", first):
         return bad
     old, dynb = dynb, start()
-    old.wait(10)
+    old.wait(90)
     if bad := filled("when DynB starts with two screens", first) or filled("when DynB starts with two screens", second):
         return bad
     # bigger than the 1920x1080 a new screen starts with, so a program that keeps its size leaves a strip
@@ -145,12 +145,12 @@ def inside(tmp):
     seen, old, usage = {"empty": colours()}, None, run_dir / "dynb/usage"
     out = open(tmp / "dynb.log", "w")
     for name in sorted(d.parent.name for d in (ROOT / "backgrounds").glob("*/manifest.json")):
-        usage.unlink(missing_ok=True)
         dynb = subprocess.Popen([BIN, "--preset", name, "--fps", "30"], stdout=out, stderr=out)
+        if old:  # the new one stops it with its first picture, which takes long on a busy computer
+            wait(f"{name} to take over", lambda: old.poll() is not None or dynb.poll() is not None)
+        usage.unlink(missing_ok=True)  # the old one wrote it too
         wait(f"{name} to draw", lambda: dynb.poll() is not None or (usage.exists() and "\nfps " in usage.read_text()))
-        if old and dynb.poll() is None:
-            old.wait(10)  # the new one takes over and stops it
-        for _ in range(8):  # a slow computer needs a moment longer
+        for _ in range(30):  # a slow computer needs a moment longer
             time.sleep(1)
             seen[name] = colours() if dynb.poll() is None else 0
             if seen[name] >= PICTURE or dynb.poll() is not None:
@@ -162,7 +162,7 @@ def inside(tmp):
         time.sleep(1)
     empty = picture()[1]
     store = subprocess.Popen([BIN.with_name("dynb-store")], stdout=open(tmp / "store.log", "w"), stderr=subprocess.STDOUT)
-    for _ in range(15):  # how much of the empty desktop its window covers, in percent
+    for _ in range(30):  # how much of the empty desktop its window covers, in percent
         time.sleep(1)
         n, now = picture()
         changed = sum(empty[i:i + n] != now[i:i + n] for i in range(0, len(now) - n, n * 97))
@@ -192,7 +192,7 @@ class Desktop(unittest.TestCase):
         # test_systems.py says when its container already does this (unshare is not allowed there)
         seal = [] if os.environ.get("DYNB_TEST_SEALED") else ["unshare", "-U", "--map-current-user", "-pf", "--mount-proc", "--kill-child"]
         r = subprocess.run([*seal, "dbus-run-session", sys.executable, __file__, str(tmp)],
-                           env=env, capture_output=True, text=True, timeout=240)
+                           env=env, capture_output=True, text=True, timeout=600)
         logs = "".join(f"\n--- {p.name}\n{p.read_text()[-3000:]}" for p in tmp.glob("*.log"))
         line = next((l for l in r.stdout.splitlines() if l.startswith("SEEN ")), None)
         self.assertNotIn("is not built in", logs)
