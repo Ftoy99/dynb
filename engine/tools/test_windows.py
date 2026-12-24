@@ -243,6 +243,12 @@ def main(folder, out):
         if back < 97:
             failed.append(f"the old wallpaper is not back after quitting ({back:.0f}% as before, see quit.png)")
 
+        diary = tmp / "local/dynb/dynb.log"
+        text = diary.read_text(errors="replace") if diary.exists() else ""
+        (out / "dynb.log").write_text(text)
+        if text.count("wallpaper: started") != len(names) or "GPU" not in text:
+            failed.append("dynb.log does not tell every start and the graphics card")
+
         empty = look("store-before")
         store = start("dynb-store.exe")
         for _ in range(30):

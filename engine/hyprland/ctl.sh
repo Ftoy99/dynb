@@ -106,9 +106,10 @@ ready_tag() {
 }
 # Put the release's programs in place of a build. 1: build, 4: GitHub not reached.
 fetch_ready() (
-  ready_tag || { [ -n "$why" ] && echo "no ready program: $why"; exit 1; }
+  say() { log "$1"; echo "$1"; }
+  ready_tag || { [ -n "$why" ] && say "no ready program: $why"; exit 1; }
   if [ -n "$auto" ] && held "$tag"; then
-    echo "no ready program: $(sed -n 2p "$cache/refused") (found before; ctl.sh build tries again)"; exit 1
+    say "no ready program: $(sed -n 2p "$cache/refused") (found before; ctl.sh build tries again)"; exit 1
   fi
   mkdir -p "$target/release" || exit 1
   # left by a cut one
@@ -119,9 +120,9 @@ fetch_ready() (
   case $? in
     0) ;;
     2) hold "$tag" "$why"; note "no ready program: $why, so DynB is built from source"; exit 1 ;;
-    3) hold "$tag" "$why"; echo "no ready program: $why"; exit 1 ;;
-    4) echo "no ready program: $why"; exit 4 ;;
-    *) echo "no ready program: $why"; exit 1 ;;
+    3) hold "$tag" "$why"; say "no ready program: $why"; exit 1 ;;
+    4) say "no ready program: $why"; exit 4 ;;
+    *) say "no ready program: $why"; exit 1 ;;
   esac
   new="$tmp/dynb/engine/target/release"
   touch "$new/dynb" "$new/dynb-store" # newer than the checkout
@@ -130,6 +131,7 @@ fetch_ready() (
   mv -f "$new/dynb-store" "$target/release/dynb-store" && mv -f "$new/dynb" "$bin" || exit 1
   ready_mark > "$bin.ready"
   rm -f "$cache/unbuilt"
+  log "took the ready program of $tag"
 )
 stale() {
   [ -x "$bin" ] || return 0

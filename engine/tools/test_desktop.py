@@ -168,6 +168,10 @@ def inside(tmp):
         dynb.send_signal(signal.SIGTERM)
         dynb.wait(10)
         time.sleep(1)
+    diary = pathlib.Path(os.environ["HOME"]) / ".local/state/dynb/dynb.log"
+    text = diary.read_text() if diary.exists() else ""
+    if text.count("wallpaper: started") != len(seen) - 1 or "GPU" not in text or "ended by signal 15" not in text:
+        raise SystemExit(f"dynb.log does not tell every start, the graphics card and the end:\n{text}")
     empty = picture()[1]
     store = subprocess.Popen([BIN.with_name("dynb-store")], stdout=open(tmp / "store.log", "w"), stderr=subprocess.STDOUT)
     for _ in range(30):  # how much of the empty desktop its window covers, in percent
