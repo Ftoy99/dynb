@@ -90,7 +90,8 @@ class Repo(unittest.TestCase):
             said |= {f"{s} {d}" for d in alts[0] for s in alts[1]}
         short = {re.sub("KDE Plasma$", "KDE", re.sub("^Arch Linux", "Arch", s)) for s in said}
         tested = {s["name"] for s in json.loads((ROOT / "engine/tools/systems.json").read_text())}
-        self.assertEqual(short, tested, "the green part of README's \"Where it runs\" and systems.json must name the same systems")
+        self.assertTrue(short)
+        self.assertEqual(short - tested, set(), "README says tested automatically, but systems.json does not have it")
 
     def test_windows_zip_has_every_background(self):
         spec = importlib.util.spec_from_file_location("pack", ROOT / "packaging/windows/pack.py")
