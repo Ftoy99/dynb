@@ -4,22 +4,31 @@
 //! GitHub; nothing else is downloaded until Install (ctl.sh install: sparse
 //! checkout of that one folder). Previews are cached in ~/.cache/dynb/previews.
 //! Folders in the local repo that are not in the catalogue show as "Local".
+//! Windows: every background is built into the zip, so nothing is fetched or installed,
+//! and win.rs does what ctl.sh does.
+
+// no console window behind the store
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+#[cfg(not(windows))]
+use std::{path::PathBuf, process::Command};
 
 #[path = "../../src/shared.rs"]
 mod shared;
+#[cfg(any(windows, test))]
+mod win;
 
 use eframe::egui::{self, Color32, RichText, Vec2};
 use serde::Deserialize;
 use shared::*;
 
+#[cfg(not(windows))]
 const RAW: &str = "https://raw.githubusercontent.com/Ftoy99/dynb/";
 const LATEST: &str = "https://api.github.com/repos/Ftoy99/dynb/releases/latest";
 const DEFAULT_PRESET: &str = "koi_pond";
@@ -68,11 +77,18 @@ fn installed() -> Vec<String> {
 
 // ---- ctl.sh ----
 
+#[cfg(not(windows))]
 fn ctl() -> PathBuf {
     repo_dir().join("engine/hyprland/ctl.sh")
 }
 
+#[cfg(windows)]
+fn ctl_detached(args: &[&str]) {
+    win::ctl(args);
+}
+
 /// Run `ctl.sh args` detached (it may restart the wallpaper).
+#[cfg(not(windows))]
 fn ctl_detached(args: &[&str]) {
     let _ = Command::new("setsid")
         .arg(ctl())
@@ -94,7 +110,11 @@ enum Job {
 fn ctl_job(args: Vec<String>, slot: Arc<Mutex<Job>>, ctx: egui::Context) {
     *slot.lock().unwrap() = Job::Running(Instant::now());
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        let txt = win::ctl(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        #[cfg(not(windows))]
         let out = Command::new(ctl()).args(&args).stdin(Stdio::null()).output();
+        #[cfg(not(windows))]
         let txt = match out {
             Ok(o) => {
                 // progress goes to stdout, the reason of a failure to stderr
@@ -114,7 +134,11 @@ fn ctl_job(args: Vec<String>, slot: Arc<Mutex<Job>>, ctx: egui::Context) {
 const MAX_BYTES: usize = 4 << 20;
 
 fn http_get(url: &str) -> Option<Vec<u8>> {
-    let out = Command::new("curl")
+    #[cfg(not(windows))]
+    let mut curl = Command::new("curl");
+    #[cfg(windows)]
+    let mut curl = win::curl();
+    let out = curl
         .args(["-fsSL", "--proto", "=https", "--max-time", "8", "--max-filesize", &MAX_BYTES.to_string(), "--", url])
         .stdin(Stdio::null())
         .output()
@@ -156,12 +180,14 @@ fn too_new(min_dynb: &str, have: &str) -> bool {
 
 /// Cache file name of a preview. The version is free text from the catalogue, so anything
 /// that could leave the cache folder (slashes) or is odd in a file name becomes `_`.
+#[cfg(any(not(windows), test))]
 fn preview_file(id: &str, version: &str) -> String {
     let v: String = version.chars().take(32).map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
     format!("{id}-{v}.png")
 }
 
 /// Background folders checked out in the local repo (manifest + src/mod.rs).
+#[cfg(not(windows))]
 fn local_folders() -> Vec<Preset> {
     let mut v = vec![];
     let Ok(rd) = std::fs::read_dir(repo_dir().join("backgrounds")) else { return v };
@@ -184,7 +210,27 @@ fn local_folders() -> Vec<Preset> {
     v
 }
 
+/// The backgrounds built into this zip: the index entries that came with a preview.
+#[cfg(windows)]
+fn fetch_catalogue() -> Catalogue {
+    let mut presets = load_local_index();
+    let mut thumbs = HashMap::new();
+    presets.retain(|p| {
+        let dir = repo_dir().join("backgrounds").join(&p.id);
+        if !safe_id(&p.id) {
+            return false;
+        }
+        let Ok(bytes) = std::fs::read(dir.join("preview.png")) else { return false };
+        if let Some(img) = decode_png(&bytes) {
+            thumbs.insert(p.id.clone(), img);
+        }
+        true
+    });
+    Catalogue { presets, source: "built in".into(), thumbs }
+}
+
 /// Git ref the catalogue is read at: the latest release tag, or main before the first release.
+#[cfg(not(windows))]
 fn catalogue_ref() -> String {
     http_get(LATEST)
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
@@ -193,6 +239,7 @@ fn catalogue_ref() -> String {
         .unwrap_or_else(|| "main".into())
 }
 
+#[cfg(not(windows))]
 fn fetch_catalogue() -> Catalogue {
     let rf = catalogue_ref();
     let remote = http_get(&format!("{RAW}{rf}/backgrounds/index.json")).and_then(|b| serde_json::from_slice::<Index>(&b).ok());
@@ -207,7 +254,7 @@ fn fetch_catalogue() -> Catalogue {
             presets.push(l);
         }
     }
-    let cache = home().join(".cache/dynb/previews");
+    let cache = cache_dir().join("previews");
     let _ = std::fs::create_dir_all(&cache);
     let mut thumbs = HashMap::new();
     for p in &presets {
@@ -315,6 +362,8 @@ struct Store {
     bench_msg: String,
     /// Performance tab shown instead of Backgrounds
     perf: bool,
+    #[cfg(windows)]
+    autostart: bool,
     last_poll: Instant,
 }
 
@@ -339,7 +388,8 @@ impl Store {
             *c.lock().unwrap() = Some(r);
             ctx.request_repaint();
         });
-        Store {
+        #[allow(unused_mut)]
+        let mut store = Store {
             cat,
             textures: HashMap::new(),
             installed: installed(),
@@ -360,8 +410,16 @@ impl Store {
             note: String::new(),
             bench_msg: String::new(),
             perf: false,
+            #[cfg(windows)]
+            autostart: win::autostart(),
             last_poll: Instant::now(),
+        };
+        // the Windows tray has no update check of its own: do it when the window opens
+        #[cfg(windows)]
+        if store.auto_check && unix_now().saturating_sub(store.update.checked) >= 6 * 3600 {
+            ctl_job(vec!["check".into()], store.check_job.clone(), cc.egui_ctx.clone());
         }
+        store
     }
 
     fn use_preset(&mut self, id: &str) {
@@ -378,7 +436,7 @@ impl Store {
     fn card(&mut self, ui: &mut egui::Ui, p: &Preset, width: f32) {
         let is_inst = self.installed.contains(&p.id);
         let is_cur = self.current == p.id;
-        let is_inst = is_inst || p.local;
+        let is_inst = is_inst || p.local || cfg!(windows);
         let is_default = p.default || p.id == DEFAULT_PRESET;
         let busy = matches!(*self.pkg_job.lock().unwrap(), Job::Running(_));
         egui::Frame::new()
@@ -440,7 +498,7 @@ impl Store {
                         {
                             self.pkg(ui.ctx(), "install", p);
                         }
-                        if is_inst && !is_default && !p.local && ui.button("Remove").clicked() {
+                        if is_inst && !is_default && !p.local && !cfg!(windows) && ui.button("Remove").clicked() {
                             self.pkg(ui.ctx(), "remove", p);
                         }
                         if is_inst && !is_cur && accent_button(ui, "Use", PINK).clicked() {
@@ -480,6 +538,11 @@ impl Store {
                         self.paused = false;
                     }
                 });
+                #[cfg(windows)]
+                if ui.checkbox(&mut self.autostart, "Start with Windows").changed() {
+                    win::set_autostart(self.autostart);
+                    self.autostart = win::autostart();
+                }
                 if let Some(args) = run {
                     ctl_job(args.into_iter().map(String::from).collect(), self.wall_job.clone(), ui.ctx().clone());
                 }
@@ -490,7 +553,7 @@ impl Store {
                     set_setting("UPDATE", if self.auto_check { "engine" } else { "off" });
                 }
                 let on = self.auto_check && self_updates();
-                if ui.add_enabled(on, egui::Checkbox::new(&mut self.auto_install, "Install automatically")).changed() {
+                if !cfg!(windows) && ui.add_enabled(on, egui::Checkbox::new(&mut self.auto_install, "Install automatically")).changed() {
                     set_setting("UPDATE", if self.auto_install { "auto" } else { "engine" });
                 }
                 let job = self.check_job.lock().unwrap().clone();
@@ -501,8 +564,16 @@ impl Store {
                     let tag = self.update.latest.clone();
                     let free = !running(&self.pkg_job);
                     if ui.add_enabled_ui(free, |ui| accent_button(ui, &format!("Update available ({tag})"), PINK)).inner.clicked() {
-                        self.pkg_what = format!("update to {tag}");
-                        ctl_job(vec!["update".into()], self.pkg_job.clone(), ui.ctx().clone());
+                        // on the UI thread: ShellExecute wants the COM setup winit did there
+                        #[cfg(windows)]
+                        {
+                            self.note = win::ctl(&["update"]);
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            self.pkg_what = format!("update to {tag}");
+                            ctl_job(vec!["update".into()], self.pkg_job.clone(), ui.ctx().clone());
+                        }
                     }
                 }
                 let shown = match job {
@@ -512,6 +583,7 @@ impl Store {
                 };
                 ui.label(RichText::new(shown).size(12.0).color(DIM));
             });
+            #[cfg(not(windows))]
             option_row(ui, "Benchmark", |ui| {
                 let job = self.bench_job.lock().unwrap().clone();
                 let busy = matches!(job, Job::Running(_));
@@ -535,10 +607,13 @@ impl Store {
     fn performance(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new().fill(CARD).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let n = if ui.available_width() < 700.0 { 1 } else { 2 };
+            // no benchmark on Windows, so no column for its result
+            let n = if ui.available_width() < 700.0 || cfg!(windows) { 1 } else { 2 };
             ui.columns(n, |cols| {
                 table(&mut cols[0], "Live: what each part costs per frame", &self.usage, "no data yet");
-                table(&mut cols[n - 1], "Last benchmark", &self.bench, "no benchmark yet");
+                if !cfg!(windows) {
+                    table(&mut cols[n - 1], "Last benchmark", &self.bench, "no benchmark yet");
+                }
             });
         });
     }
@@ -728,7 +803,13 @@ impl eframe::App for Store {
                     self.performance(ui);
                     return;
                 }
-                let s = if source.is_empty() { "loading catalogue…".to_string() } else { format!("Catalogue: {source}. New backgrounds are never added on their own.") };
+                let s = if source.is_empty() {
+                    "loading catalogue…".to_string()
+                } else if cfg!(windows) {
+                    "Every background is built into this version.".to_string()
+                } else {
+                    format!("Catalogue: {source}. New backgrounds are never added on their own.")
+                };
                 ui.label(RichText::new(s).size(12.0).color(DIM));
                 ui.add_space(4.0);
                 let (cols, width) = card_grid(ui.available_width());
