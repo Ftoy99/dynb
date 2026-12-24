@@ -135,6 +135,8 @@ struct Screen {
     configured: bool,
     /// compositor asked for a frame (surface visible) since last draw; X11: not covered
     frame_ok: bool,
+    /// X11: part of the window was uncovered and has nothing in it
+    exposed: bool,
     wl_egl: Option<wayland_egl::WlEglSurface>,
     egl_surface: Option<egl::Surface>,
     /// buffer size in pixels (w, h times scale)
@@ -147,7 +149,7 @@ struct Screen {
 impl Screen {
     fn new(output: Option<wl_output::WlOutput>, layer: Surf) -> Self {
         Screen {
-            output, layer, w: 0, h: 0, scale: 1, configured: false, frame_ok: true,
+            output, layer, w: 0, h: 0, scale: 1, configured: false, frame_ok: true, exposed: false,
             wl_egl: None, egl_surface: None, size: (0, 0), world: None, frames: 0,
         }
     }
@@ -329,10 +331,11 @@ impl App {
 
     /// Any output that can take a frame now (configured, visible: its frame callback came).
     fn any_ready(&self) -> bool {
-        self.screens.iter().any(|s| s.configured && s.frame_ok && s.egl_surface.is_some())
+        self.screens.iter().any(|s| s.configured && (s.frame_ok || s.exposed) && s.egl_surface.is_some())
     }
 
-    fn render(&mut self, dt: f32) {
+    /// `dt` None: paused, redraw only the exposed screens, without moving anything.
+    fn render(&mut self, dt: Option<f32>) {
         let gl = &self.gl;
         let qh = self.wl.as_ref().map(|w| &w.qh);
         let (Some(canvas), Some(glc)) = (self.canvas.as_mut(), self.glc.as_ref()) else { return };
@@ -343,12 +346,15 @@ impl App {
                 continue; // its monitor is gone
             }
             // still step when hidden, so a re-shown screen is current
-            let t = Instant::now();
-            world.step(dt);
-            self.u.step += t.elapsed().as_secs_f64();
+            if let Some(dt) = dt {
+                let t = Instant::now();
+                world.step(dt);
+                self.u.step += t.elapsed().as_secs_f64();
+            }
             // drawn on the first monitor, which is shown last: the others copy its back buffer
             let mut first: Option<(&mut Screen, egl::Surface)> = None;
-            for s in shown.filter(|s| s.configured && s.frame_ok) {
+            for s in shown.filter(|s| s.configured && (s.exposed || (dt.is_some() && s.frame_ok))) {
+                s.exposed = false;
                 let Some(es) = s.egl_surface else { continue };
                 let t = Instant::now();
                 let read = first.as_ref().map_or(es, |f| f.1);
@@ -604,6 +610,9 @@ pub fn run(cfg: Config, start: Instant) {
         if !ok {
             break;
         }
+        if paused && app.any_ready() && app.screens.iter().any(|s| s.exposed) {
+            app.render(None);
+        }
         if paused || Instant::now() < next {
             continue;
         }
@@ -615,7 +624,7 @@ pub fn run(cfg: Config, start: Instant) {
         }
         if app.any_ready() {
             let now = Instant::now();
-            app.render(sim_dt);
+            app.render(Some(sim_dt));
             next += period;
             if next < now {
                 next = now + period; // fell behind (or was hidden): don't burst

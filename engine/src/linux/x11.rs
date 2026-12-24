@@ -149,7 +149,7 @@ impl X {
             assert!(!vi.is_null(), "no X visual for the EGL config");
             let mut at: xlib::XSetWindowAttributes = std::mem::zeroed();
             at.colormap = (xl.XCreateColormap)(d, self.root, (*vi).visual, xlib::AllocNone);
-            at.event_mask = xlib::StructureNotifyMask;
+            at.event_mask = xlib::StructureNotifyMask | xlib::ExposureMask;
             let mask = xlib::CWColormap | xlib::CWBorderPixel | xlib::CWEventMask;
             let win = (xl.XCreateWindow)(d, self.root, x, y, w, h, 0, (*vi).depth, xlib::InputOutput as u32, (*vi).visual, mask, &mut at);
             (xl.XFree)(vi as *mut c_void);
@@ -276,6 +276,13 @@ impl X {
                     t if t == self.rr_event => {
                         (self.rr.XRRUpdateConfiguration)(&mut e);
                         monitors = true;
+                    }
+                    // a window moved off it (no compositor): draw one frame, paused or covered too
+                    xlib::Expose if e.expose.count == 0 => {
+                        let w = e.expose.window;
+                        if let Some(s) = app.screens.iter_mut().find(|s| matches!(&s.layer, Surf::X11(win) if win.id == w)) {
+                            s.exposed = true;
+                        }
                     }
                     xlib::PropertyNotify => {
                         let a = e.property.atom;
