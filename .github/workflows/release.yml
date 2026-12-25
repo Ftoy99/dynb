@@ -3,7 +3,7 @@ name: Release
 # A pushed tag builds the release files, tests exactly those files on every system, and only
 # then makes a draft release. engine/tools/publish.sh signs it and makes it public.
 # No build cache here: a release is built from nothing but the source.
-# Started by hand it does the same without making a release: a rehearsal.
+# Started by hand it does the same without making a release, to try a change to this file.
 on:
   push:
     tags: ['v*.*.*']
@@ -112,17 +112,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 engine/tools/test_package.py
 
-      - name: Pretend graphics device
-        run: sudo modprobe vgem
-
-      - name: The packaged program works on every system
-        run: DYNB_BIN=dist/dynb/engine/target/release/dynb engine/tools/test_systems.py
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
           path: dynb-*-linux-x86_64.tar.gz*
           if-no-files-found: error
+
+  systems:
+    needs: linux
+    uses: ./.github/workflows/systems.yml
+    with:
+      artifact: linux
 
   windows:
     needs: check
@@ -165,7 +165,7 @@ jobs:
 
   # only when everything above passed
   draft:
-    needs: [check, linux, windows, windows-desktop]
+    needs: [check, linux, systems, windows, windows-desktop]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:

@@ -75,8 +75,7 @@ jobs:
       - run: cargo install cargo-audit --locked
       - run: cargo audit --file engine/Cargo.lock
 
-  # every system in engine/tools/systems.json: does the wallpaper show?
-  systems:
+  linux:
     runs-on: ubuntu-24.04 # as in release.yml
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -100,15 +99,20 @@ jobs:
         working-directory: engine
         run: cargo build --release --locked --workspace
 
-      # KDE needs a graphics device to exist: this one is pretend
-      - name: Pretend graphics device
-        run: |
-          find "/lib/modules/$(uname -r)" -name 'vgem*' -o -name 'vkms*'
-          sudo modprobe vgem || { sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vgem; }
-          ls -l /dev/dri
+      - run: tar --transform 's,^,dynb/,' -czf programs.tar.gz engine/target/release/dynb engine/target/release/dynb-store
 
-      - name: Test on every system
-        run: DYNB_BIN=engine/target/release/dynb engine/tools/test_systems.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dynb-linux-x86_64
+          path: programs.tar.gz
+          if-no-files-found: error
+
+  # does the wallpaper show on every system?
+  systems:
+    needs: linux
+    uses: ./.github/workflows/systems.yml
+    with:
+      artifact: dynb-linux-x86_64
 
   windows:
     runs-on: windows-latest

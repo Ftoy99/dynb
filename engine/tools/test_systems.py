@@ -4,6 +4,7 @@
     engine/tools/test_systems.py                 all systems
     engine/tools/test_systems.py ubuntu fedora   only the ones with these words in the name
     engine/tools/test_systems.py --fresh         download the systems and their updates again
+    engine/tools/test_systems.py --gpu           only the ones GitHub cannot run: they need a real graphics card
     engine/tools/test_systems.py --list
 
 To add a system, add an entry to systems.json: a name, a Docker image, the desktop to start
@@ -68,17 +69,17 @@ def test(system, program, logs):
 
 def main(words):
     systems = json.loads((ROOT / "engine/tools/systems.json").read_text())
-    words = [w for w in words if w != "--fresh"]
-    if words == ["--list"]:
-        return print("\n".join(s["name"] for s in systems))
+    if "--gpu" in words or os.environ.get("GITHUB_ACTIONS"):
+        systems = [s for s in systems if (s["desktop"] in NESTED) == ("--gpu" in words)]
+    show = "--list" in words
+    words = [w for w in words if w not in ("--fresh", "--gpu", "--list")]
     systems = [s for s in systems if not words or any(w.lower() in s["name"].lower() for w in words)]
     if not systems:
         sys.exit("no such system, see --list")
+    if show:
+        return print("\n".join(s["name"] for s in systems))
     if any(s["desktop"] in ("kwin", *NESTED) for s in systems) and not os.path.exists("/dev/dri"):
         sys.exit("KDE needs a graphics device in /dev/dri; `sudo modprobe vgem` makes a pretend one")
-    if os.environ.get("GITHUB_ACTIONS"):  # Hyprland needs a real graphics device; niri and COSMIC are not tried without one
-        print("".join(f"skipped {s['name']}: no graphics device\n" for s in systems if s["desktop"] in NESTED), end="")
-        systems = [s for s in systems if s["desktop"] not in NESTED]
     logs = pathlib.Path(tempfile.mkdtemp(prefix="dynb-systems-"))
     program = pathlib.Path(os.environ["DYNB_BIN"]).resolve() if "DYNB_BIN" in os.environ else build(logs)
     for p in (program, program.with_name("dynb-store")):

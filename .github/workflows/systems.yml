@@ -1,0 +1,55 @@
+name: Linux desktops
+
+# Starts DynB on every system in engine/tools/systems.json, each on its own machine at the
+# same time, and looks at the screen. ci.yml and release.yml call it with their programs.
+# Not here: the desktops that need a real graphics card (test_systems.py --gpu, see RELEASING.md).
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: name of the uploaded artifact with a .tar.gz that holds dynb/engine/target/release/
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      systems: ${{ steps.list.outputs.systems }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: list
+        run: |
+          systems=$(engine/tools/test_systems.py --list | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().splitlines()))')
+          [ "$systems" != "[]" ]
+          echo "systems=$systems" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: list
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(needs.list.outputs.systems) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: files
+
+      # KDE needs a graphics device to exist: this one is pretend
+      - name: Pretend graphics device
+        run: sudo modprobe vgem || { sudo apt-get update && sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vgem; }
+
+      - name: Test
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          tar -xzf files/*.tar.gz -C files
+          DYNB_BIN=files/dynb/engine/target/release/dynb engine/tools/test_systems.py "$SYSTEM"
