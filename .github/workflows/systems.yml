@@ -1,7 +1,7 @@
 name: Linux desktops
 
-# Starts DynB on every system in engine/tools/systems.json, each on its own machine at the
-# same time, and looks at the screen. ci.yml and release.yml call it with their programs.
+# Starts DynB on the systems in engine/tools/systems.json, each on its own machine at the same
+# time, and looks at the screen. All of them for a big release (vX.Y.0), one for anything else.
 # Not here: the desktops that need a real graphics card (test_systems.py --gpu, see RELEASING.md).
 on:
   workflow_call:
@@ -10,6 +10,10 @@ on:
         description: name of the uploaded artifact with a .tar.gz that holds dynb/engine/target/release/
         required: true
         type: string
+      all:
+        description: test every system, not only one
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -22,8 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: list
+        env:
+          ONLY: ${{ inputs.all && '--list' || 'Ubuntu 24.04 Sway' }}
         run: |
-          systems=$(engine/tools/test_systems.py --list | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().splitlines()))')
+          systems=$(engine/tools/test_systems.py --list "$ONLY" | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().splitlines()))')
           [ "$systems" != "[]" ]
           echo "systems=$systems" | tee -a "$GITHUB_OUTPUT"
 

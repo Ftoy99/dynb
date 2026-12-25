@@ -45,7 +45,7 @@ CPU time per frame at 2560x1440 on a Ryzen 7 5800X. At 60 fps there are 16.7 ms 
 
 <div align="center">
 
-[![Tests on every system](https://img.shields.io/github/actions/workflow/status/Ftoy99/dynb/ci.yml?branch=main&style=for-the-badge&label=tests%20on%20every%20system)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml?query=branch%3Amain)
+[![Tests](https://img.shields.io/github/actions/workflow/status/Ftoy99/dynb/ci.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/Ftoy99/dynb/actions/workflows/ci.yml?query=branch%3Amain)
 
 <table>
 <tr><th colspan="2" align="left">🟢 Works, tested automatically</th></tr>
@@ -67,7 +67,7 @@ CPU time per frame at 2560x1440 on a Ryzen 7 5800X. At 60 fps there are 16.7 ms 
 <details>
 <summary>How it is tested</summary>
 
-DynB is started on each system, and every background and the store have to show on the screen. On Sway, screens are also plugged in, turned, resized and unplugged while it runs. This runs on every change (Hyprland and niri: before a release, on a PC with a graphics card). A release is only published after its own Linux programs pass on every one of these systems.
+DynB is started on each system, and every background and the store have to show on the screen. On Sway, screens are also plugged in, turned, resized and unplugged while it runs. This runs on every one of these systems before a big release (`X.Y.0`), and on one of them for every change and smaller release. A release is only published after its own Linux programs pass.
 
 Try it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
 

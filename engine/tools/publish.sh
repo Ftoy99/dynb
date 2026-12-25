@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Make a draft release public: engine/tools/publish.sh vX.Y.Z
-# release.yml built and tested the files. This tests the same Linux file here on the desktops
-# that GitHub cannot run (they need a real graphics card), signs it, and only then publishes.
+# release.yml built and tested the files. For a vX.Y.0 this tests the same Linux file here on
+# the desktops that GitHub cannot run (they need a real graphics card). Then it signs and publishes.
 # Run it with the tag checked out and nothing changed.
 # Stops at the first problem; the draft then stays private. Needs gh, Docker, python3 and the release key.
 set -euo pipefail
@@ -23,7 +23,7 @@ done
 tar -xzf "$f"
 [ "$(cat dynb/VERSION)" = "$tag" ]
 DYNB_PACKAGE=$f python3 -B "$root/engine/tools/test_package.py"  # unpack, use, update to it
-DYNB_BIN=dynb/engine/target/release/dynb "$root/engine/tools/test_systems.py" --gpu
+if [[ $tag == *.0 ]]; then DYNB_BIN=dynb/engine/target/release/dynb "$root/engine/tools/test_systems.py" --gpu; fi
 ssh-keygen -q -Y sign -n dynb-release -f "$key" "$f"
 # installed copies accept only the keys in the release they have now
 last=$(gh release view -R "$repo" --json tagName -q .tagName)

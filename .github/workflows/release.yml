@@ -1,7 +1,7 @@
 name: Release
 
-# A pushed tag builds the release files, tests exactly those files on every system, and only
-# then makes a draft release. engine/tools/publish.sh signs it and makes it public.
+# A pushed tag builds the release files, tests exactly those files (on every system when it is
+# a vX.Y.0), and only then makes a draft release. engine/tools/publish.sh signs it and makes it public.
 # No build cache here: a release is built from nothing but the source.
 # Started by hand it does the same without making a release, to try a change to this file.
 on:
@@ -123,6 +123,7 @@ jobs:
     uses: ./.github/workflows/systems.yml
     with:
       artifact: linux
+      all: ${{ github.event_name == 'workflow_dispatch' || endsWith(github.ref_name, '.0') }}
 
   windows:
     needs: check

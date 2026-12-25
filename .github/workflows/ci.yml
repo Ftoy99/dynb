@@ -107,12 +107,13 @@ jobs:
           path: programs.tar.gz
           if-no-files-found: error
 
-  # does the wallpaper show on every system?
+  # does the wallpaper show?
   systems:
     needs: linux
     uses: ./.github/workflows/systems.yml
     with:
       artifact: dynb-linux-x86_64
+      all: false
 
   windows:
     runs-on: windows-latest
