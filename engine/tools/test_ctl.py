@@ -413,7 +413,12 @@ printf '#!/bin/sh\\necho "dynb built"\\n' > "$CARGO_TARGET_DIR/release/dynb"; ch
         self.assertTrue((self.repo / "backgrounds/opal/src/mod.rs").exists())
         self.ctl("use", "opal")
         self.assertIn("* opal                 installed", self.ctl("list").stdout)
+        (self.repo / ".git/info/exclude").write_text("*.png\n")
+        mine = self.repo / "backgrounds/opal/mine.png"  # git ignores it: it must still be there afterwards
+        mine.touch()
         self.ctl("remove", "opal")
+        self.assertFalse((self.repo / "backgrounds/opal/src").exists())
+        self.assertTrue(mine.exists(), "removing a background deleted a file of the user")
         self.ctl("build", "--if-stale")
         self.assertEqual((self.calls("cargo"), self.calls("curl")), ([], []))
 

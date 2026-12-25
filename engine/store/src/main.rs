@@ -17,7 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(not(windows))]
-use std::{path::PathBuf, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[path = "../../src/icon.rs"]
 mod icon;
@@ -94,6 +97,13 @@ fn ctl_detached(args: &[&str]) {
 #[cfg(not(windows))]
 fn ctl_detached(args: &[&str]) {
     spawn_reaped(Command::new("setsid").arg(ctl()).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
+}
+
+/// The new program, when an update replaced the one this window runs. Linux marks the old path.
+#[cfg(not(windows))]
+fn replaced(exe: &Path) -> Option<PathBuf> {
+    let new = PathBuf::from(exe.to_str()?.strip_suffix(" (deleted)")?);
+    new.is_file().then_some(new)
 }
 
 #[derive(Clone)]
@@ -740,6 +750,15 @@ impl eframe::App for Store {
             self.update = read_update();
             self.installed = installed();
             self.current = get_setting("PRESET").unwrap_or_else(|| DEFAULT_PRESET.into());
+            // after an update this is still the old window, with the old version on top
+            #[cfg(not(windows))]
+            if ![&self.pkg_job, &self.wall_job, &self.bench_job].iter().any(|j| matches!(*j.lock().unwrap(), Job::Running(_)))
+                && let Some(new) = std::env::current_exe().ok().and_then(|e| replaced(&e))
+                && Command::new(new).stdin(Stdio::null()).spawn().is_ok()
+            {
+                log::write("DynB was updated: opening the new window");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         // a finished benchmark: show its table right away
         let finished = {
@@ -874,6 +893,16 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::preview_file;
+
+    #[test]
+    #[cfg(not(windows))]
+    fn an_update_replaces_the_program() {
+        let exe = std::env::current_exe().unwrap();
+        let old = std::path::PathBuf::from(format!("{} (deleted)", exe.display()));
+        assert_eq!(super::replaced(&old), Some(exe.clone()));
+        assert_eq!(super::replaced(&exe), None);
+        assert_eq!(super::replaced("/gone/dynb-store (deleted)".as_ref()), None); // not there yet
+    }
 
     #[test]
     fn cards_fit_the_window() {

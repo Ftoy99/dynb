@@ -215,10 +215,12 @@ installed_ids() {
   printf '%s\n' $DEFAULT_BG ${PRESETS//,/ } $cur | awk 'NF && !s[$0]++'
 }
 save_installed() { setkey PRESETS "$(printf '%s\n' "$@" | awk 'NF && !s[$0]++' | paste -sd,)"; . "$conf"; }
-# cone mode: engine/ + backgrounds/<installed>/ (root files and backgrounds/index.json come with it)
-sparse_dirs() { echo engine; installed_ids | sed 's#^#backgrounds/#'; }
-# untracked local folders are never touched
-apply_sparse() { git -C "$repo" sparse-checkout set --cone $(sparse_dirs); }
+# checked out: the files in the root and in backgrounds/, engine/ and backgrounds/<installed>/.
+# Not --cone, which deletes your ignored files (pictures, builds) in every folder it leaves out.
+apply_sparse() {
+  { printf '%s\n' '/*' '!/*/' /engine/ /backgrounds/ '!/backgrounds/*/'; installed_ids | sed 's#.*#/backgrounds/&/#'; } \
+    | git -C "$repo" sparse-checkout set --no-cone --stdin
+}
 
 full() {
   git -C "$repo" sparse-checkout disable && echo "full checkout (all backgrounds)"
