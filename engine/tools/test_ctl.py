@@ -422,6 +422,24 @@ printf '#!/bin/sh\\necho "dynb built"\\n' > "$CARGO_TARGET_DIR/release/dynb"; ch
         self.ctl("build", "--if-stale")
         self.assertEqual((self.calls("cargo"), self.calls("curl")), ([], []))
 
+    def test_ignored_files_survive_a_changed_background_list(self):
+        """git deletes a tracked folder outside the sparse set when all that is left in it is ignored"""
+        mine = [self.repo / f for f in (".claude/worktrees/x/work.rs", "my docs/draft.png")]
+        for path in mine:
+            path.parent.mkdir(parents=True)
+            (self.repo / path.relative_to(self.repo).parts[0] / "tracked").write_text("")
+        self.git_init()
+        self.git("add", ".claude", "my docs")
+        self.release()
+        (self.repo / ".git/info/exclude").write_text("worktrees/\n*.png\n")
+        for path in mine:
+            path.write_text("mine")
+        self.git("sparse-checkout", "set", "--cone", "engine", "backgrounds/koi_pond", ".claude", "my docs")
+        for args in (["install", "opal"], ["remove", "opal"]):
+            self.ctl(*args)
+            self.assertEqual([p.name for p in mine if not p.exists()], [], f"deleted by {args}")
+        self.assertFalse((self.repo / "backgrounds/opal").exists())
+
     def test_edits_and_new_tags(self):
         self.release()
         self.ctl("build")
