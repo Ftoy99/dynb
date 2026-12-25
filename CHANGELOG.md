@@ -4,12 +4,14 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
 ### Added
 - A log of what DynB does (`dynb.log`, kept across restarts) for bug reports: the Open log button in the DynB window, or `ctl.sh log` on Linux.
 - GNOME, Cinnamon and XFCE, as a first version: without `wlr-layer-shell` the wallpaper is an X11 desktop window (on GNOME through XWayland). It covers XFCE's and Cinnamon's desktop icons; on GNOME the Overview keeps its own background, and only maximized X11 apps pause it.
 
 ### Changed
-- A source install at a release now downloads the release's signed programs instead of compiling them, so updates take seconds, and adding or removing a background needs no build. It still compiles for your own changes, on `main`, and where the download does not run; compiling is now several times faster, for a slightly bigger program.
+- A source install at a release now downloads the release's signed programs instead of compiling them, so updates take seconds, and adding or removing a background needs no build. The update to 1.4.0 itself still compiles once, because the older version does it. It still compiles for your own changes, on `main`, and where the download does not run; compiling is now several times faster, for a slightly bigger program.
 - Changing the frame rate no longer restarts the wallpaper: the scene goes on where it is, and stays paused if it was.
 - For background authors: `step` and `draw` of a `Part` are optional now.
 - Koi Pond, the default background, starts about a quarter sooner (0.4 to 0.3 s on a busy test PC): its textures are now made while the pond fills with lilies. Same picture.
@@ -126,7 +128,8 @@ First release.
 - Release-only updates: the app updates from the latest official GitHub release, never from `main`. `ctl.sh migrate` moves an older checkout to the new layout.
 - Release workflow building a `linux-x86_64` tarball for every `vX.Y.Z` tag.
 
-[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Ftoy99/dynb/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Ftoy99/dynb/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Ftoy99/dynb/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Ftoy99/dynb/compare/v1.1.1...v1.2.0

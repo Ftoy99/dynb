@@ -2,13 +2,13 @@
 
 # DynB
 
-**Your desktop, alive.** Animated wallpapers for Linux (Wayland) and Windows that barely touch your CPU.
+**Your desktop, alive.** Animated wallpapers for Linux and Windows that barely touch your CPU.
 
 Koi gliding under lily pads. A city waking up at sunrise. A night sky that really turns. A war fleet in moving brush strokes. Pick one, or build your own.
 
 [![Latest release](https://img.shields.io/github/v/release/Ftoy99/dynb?sort=semver&label=release)](https://github.com/Ftoy99/dynb/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/Ftoy99/dynb)](LICENSE)
-[![Platform: Linux (Wayland) and Windows](https://img.shields.io/badge/platform-Linux%20%28Wayland%29%20%7C%20Windows-7b5cff)](#where-it-runs)
+[![Platform: Linux and Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-7b5cff)](#where-it-runs)
 
 ![Koi Pond, the default background, animated](docs/media/koi_pond.webp)
 
@@ -64,15 +64,10 @@ CPU time per frame at 2560x1440 on a Ryzen 7 5800X. At 60 fps there are 16.7 ms 
 
 </div>
 
-> [!NOTE]
-> GNOME, XFCE and Cinnamon come with the next release, 1.3.0 does not run there yet.
->
-> The 1.3.0 Linux download does not start on Ubuntu 24.04, Debian 13 and other systems with glibc older than 2.43. The next release fixes this; until then, [build it from source](#linux-build-from-source) there.
-
 <details>
 <summary>How it is tested</summary>
 
-DynB is started on each system, and every background and the store have to show on the screen. On Sway, screens are also plugged in, turned, resized and unplugged while it runs. This runs on every change (Hyprland and niri: before a release, on a PC with a graphics card). The next releases are only published after their own Linux programs pass on every one of these systems.
+DynB is started on each system, and every background and the store have to show on the screen. On Sway, screens are also plugged in, turned, resized and unplugged while it runs. This runs on every change (Hyprland and niri: before a release, on a PC with a graphics card). A release is only published after its own Linux programs pass on every one of these systems.
 
 Try it yourself with Docker and Python: `engine/tools/test_systems.py`. To add a system, add an entry to [`systems.json`](engine/tools/systems.json).
 
@@ -152,7 +147,7 @@ Then start it at login as shown under [Linux: download](#linux-download).
 
 ### Windows (new)
 
-Windows 10 and 11, 64-bit. This is a first version and has had much less use than the Linux one. It was tested on Windows 11 only, not yet with a real graphics card or several screens.
+Windows 10 and 11, 64-bit. This is a first version and has had much less use than the Linux one. It works on Windows 11 and every change is tested on Windows Server 2022 and 2025, but not yet with a real graphics card or several screens.
 
 1. Download `dynb-vX.Y.Z-windows-x86_64.zip` from the [latest release](https://github.com/Ftoy99/dynb/releases/latest).
 2. Unzip it to a folder you will keep.
