@@ -126,7 +126,7 @@ dynb &                 # start; `exec-once = dynb` in your Hyprland config start
 
 ### Linux: build from source
 
-You also need `git`. At a release, DynB takes the release's signed programs instead of compiling them. It compiles when you changed something, when you follow `main`, or when the ready programs don't run on your system (or you set `COMPILE=always` in `~/.config/dynb/settings`). Only then you need a stable Rust toolchain (`cargo`, 1.95 or newer) and the build libraries listed in [AGENTS.md](AGENTS.md).
+You also need `git`. At a release, DynB takes the release's signed programs instead of compiling them. It compiles when you changed something, when you follow `main`, or when the ready programs don't run on your system (or you set `COMPILE=always` in `~/.config/dynb/settings`). Only then you need a stable Rust toolchain (`cargo`, 1.95 or newer) and the build libraries that [`install.sh check`](engine/hyprland/install.sh) names.
 
 ```sh
 # 1. Clone the latest release (not main)

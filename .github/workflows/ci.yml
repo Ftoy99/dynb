@@ -34,9 +34,13 @@ jobs:
         with:
           workspaces: engine
 
-      - name: Build
+      # not RUSTFLAGS or a lint level: those would also break builds on users' newer compilers
+      - name: Build without warnings
         working-directory: engine
-        run: cargo build --locked --workspace
+        run: |
+          set -o pipefail
+          cargo build --locked --workspace --color never 2>&1 | tee "$RUNNER_TEMP/build.log"
+          ! grep '^warning' "$RUNNER_TEMP/build.log"
 
       # warnings are allowed, errors fail
       - name: Clippy
@@ -54,7 +58,7 @@ jobs:
           rm -r backgrounds/ci_template
 
       - name: Shell syntax
-        run: bash -n engine/hyprland/run.sh engine/hyprland/ctl.sh
+        run: bash -n engine/hyprland/run.sh engine/hyprland/ctl.sh engine/hyprland/install.sh
 
       - name: Benchmark tool and repo tidiness tests
         run: python3 -m unittest discover engine/tools

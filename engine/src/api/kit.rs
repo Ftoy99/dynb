@@ -13,29 +13,7 @@
 //! 3. Soft round things (glow, smoke, steam): bake with [`paint_puff`] into level
 //!    cells instead of a radial gradient per frame.
 //!
-//! ```ignore
-//! // resize: self.atlas_dirty = true;
-//! // draw:
-//! if self.atlas_dirty {
-//!     self.atlas.begin(512);
-//!     self.dot = self.atlas.alloc_levels(16.0, 16.0, 16); // 16 alpha levels
-//!     self.atlas.create(c);
-//!     for k in 0..16 {
-//!         let a = (k + 1) as f32 / 16.0;
-//!         self.atlas.paint(c, self.dot.level(k), false, |c| paint_puff(c, 16.0, &[(0.0, 1.0), (1.0, 0.0)], a));
-//!     }
-//!     self.atlas_dirty = false;
-//! }
-//! let mut q = Vec::with_capacity(self.items.len());
-//! for it in &self.items {
-//!     if let Some(k) = level(it.alpha, 1.0, 16) {
-//!         q.push(self.atlas.at(self.dot.level(k), it.x - 8.0, it.y - 8.0));
-//!     }
-//! }
-//! self.atlas.draw(c, q, false, Color::hex("#ffd27a")); // one draw for all items
-//! ```
-//!
-//! Measure with `ctl.sh bench <id>`.
+//! `engine/template` does all of this. Measure with `ctl.sh bench <id>`.
 
 use super::util::{bake_image, paint_into, Cv};
 use femtovg::{Color, DrawCommand, GlyphDrawCommands, ImageId, Paint, Path, Quad};

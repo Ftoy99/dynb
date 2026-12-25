@@ -4,6 +4,9 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- `engine/hyprland/install.sh` checks what is missing, installs the latest release from source and verifies that it runs. AI agents use it through `AGENTS.md`; it never uses sudo or changes your Hyprland config.
+
 ### Fixed
 - Adding or removing a background, on a source install, deleted your own files that git ignores (such as pictures you keep in a background's folder) in every folder that is not checked out. They stay now.
 - After an update the DynB window stayed the old one and still showed the old version. It now opens again as the new one.
