@@ -10,6 +10,8 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ### Changed
 - A source install at a release now downloads the release's signed programs instead of compiling them, so updates take seconds, and adding or removing a background needs no build. It still compiles for your own changes, on `main`, and where the download does not run; compiling is now several times faster, for a slightly bigger program.
+- Changing the frame rate no longer restarts the wallpaper: the scene goes on where it is, and stays paused if it was.
+- For background authors: `step` and `draw` of a `Part` are optional now.
 - Koi Pond, the default background, starts about a quarter sooner (0.4 to 0.3 s on a busy test PC): its textures are now made while the pond fills with lilies. Same picture.
 - Sky Isles starts about a quarter sooner (0.22 to 0.16 s on the same PC): its day and night pictures are unpacked side by side. Same picture.
 - Koi Pond uses about 8% less graphics card time (0.49 to 0.45 ms per frame at 2560x1440 on an RX 6650 XT): leaves and flowers no longer work out colours for the empty part of their squares.

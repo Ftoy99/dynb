@@ -17,6 +17,7 @@ mod log;
 mod report;
 #[cfg_attr(windows, allow(dead_code))] // the repo and update helpers are only used on Linux
 mod shared;
+mod stage;
 mod tray;
 #[cfg(windows)]
 mod win;
@@ -42,17 +43,9 @@ fn covered(area: [i32; 4], windows: &[[i32; 4]]) -> bool {
     windows.iter().any(|w| w[0] <= area[0] && w[1] <= area[1] && w[2] >= area[2] && w[3] >= area[3])
 }
 
-/// Copy the current read surface's back buffer to the current draw surface
-/// (`eglMakeCurrent(draw = other monitor, read = drawn monitor)`).
-unsafe fn blit_screen(g: &glow::Context, (w, h): (u32, u32)) {
-    use glow::HasContext;
-    let (w, h) = (w as i32, h as i32);
-    unsafe {
-        // femtovg may leave a scissor on; it clips blits too
-        g.disable(glow::SCISSOR_TEST);
-        g.bind_framebuffer(glow::FRAMEBUFFER, None);
-        g.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
-    }
+/// A frame rate from the settings or `--fps`, as one that can be drawn (not a number: the lowest).
+fn fps_limit(fps: f32) -> f32 {
+    fps.max(30.0).min(240.0).round()
 }
 
 #[derive(Clone)]
@@ -136,7 +129,7 @@ fn parse_args() -> Config {
         eprintln!("dynb: --size, --secs, --frames, --detail and --paced need --bench ID");
         std::process::exit(2);
     }
-    c.fps = c.fps.clamp(30.0, 240.0);
+    c.fps = fps_limit(c.fps);
     let id = backgrounds::resolve(&c.preset);
     if id != c.preset {
         eprintln!("dynb: background \"{}\" is not built in, using {id}", c.preset);
@@ -237,7 +230,7 @@ fn main() {
     }
     log::start("wallpaper");
     log::write(&format!("background {}, {} fps, speed {}", cfg.preset, cfg.fps, cfg.speed));
-    os::run(cfg, start);
+    os::run(cfg);
 }
 
 #[cfg(test)]

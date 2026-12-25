@@ -198,7 +198,7 @@ Left-click the tray icon to pause or resume. Right-click for the menu: Open DynB
 
 | Option | What it does |
 |---|---|
-| 30 / 60 / 120 fps | Frame rate limit; changing it restarts the wallpaper |
+| 30 / 60 / 120 fps | Frame rate limit |
 | Different scene on each monitor | On: every monitor its own version. Off: the same scene everywhere; monitors of the same size share one drawing, which saves CPU and memory |
 | Pause / Restart | Freeze the scene, or start it again |
 | Check automatically | Looks for a new release at most every 6 h |

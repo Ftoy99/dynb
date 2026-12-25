@@ -42,8 +42,8 @@ pub struct Env {
 pub trait Part {
     /// screen size changed (also called once before the first step)
     fn resize(&mut self, _env: &Env) {}
-    fn step(&mut self, env: &mut Env, dt: f32);
-    fn draw(&mut self, c: &mut Cv, env: &Env);
+    fn step(&mut self, _env: &mut Env, _dt: f32) {}
+    fn draw(&mut self, _c: &mut Cv, _env: &Env) {}
     /// Shader backgrounds: cover the whole screen with raw GL and return true. Only the
     /// first part is asked; it replaces the frame clear, everything else draws on top.
     /// Called with the screen framebuffer, full viewport, no scissor and blending off;
@@ -122,6 +122,10 @@ impl World {
         let mut wd = World { env, screen, clock: screen as f64 * 1000.0 % WRAP, hold: cfg.hour.is_some(), wind: Wind::new(65), clear: femtovg::Color::hex("#2643a8"), parts, prof: vec![0.0; n] };
         wd.resize(w, h);
         wd
+    }
+    /// canvas size in pixels
+    pub fn size(&self) -> (f32, f32) {
+        (self.env.w, self.env.h)
     }
     pub fn part_names(&self) -> Vec<&'static str> {
         self.parts.iter().map(|(n, _)| *n).collect()

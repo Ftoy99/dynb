@@ -67,11 +67,15 @@ mod sys {
     pub fn ctl(args: &[&str]) -> String {
         let line = match args {
             ["use", id] => set_and_start("PRESET", id),
-            ["fps", f] => set_and_start("FPS", f),
+            ["fps", f] => {
+                crate::set_setting("FPS", f);
+                // the running one takes it over, the scene goes on
+                if post(3, 0).is_empty() { String::new() } else { start() }
+            }
             ["monitors", m] => set_and_start("MONITORS", m),
             ["restart"] => start(),
-            ["pause"] => post(1),
-            ["resume"] => post(0),
+            ["pause"] => post(1, 1),
+            ["resume"] => post(1, 0),
             ["check"] => check(),
             ["update"] => open_releases(),
             _ => format!("not on Windows: {}", args.join(" ")),
@@ -98,13 +102,13 @@ mod sys {
         r.map_or_else(|e| format!("cannot start dynb.exe: {e}"), |_| String::new())
     }
 
-    /// 0 = resume, 1 = pause (the wallpaper's hidden window)
-    fn post(what: usize) -> String {
+    /// `CTL_PAUSE` (1; 0 = resume, 1 = pause) or `CTL_FPS` (3) to the wallpaper's hidden window
+    fn post(message: u32, what: usize) -> String {
         let class = wide("dynb_ctl");
         // SAFETY: `class` is NUL-terminated; a window that is gone only makes PostMessageW fail
         let sent = unsafe {
             let w = FindWindowW(class.as_ptr(), null());
-            !w.is_null() && PostMessageW(w, WM_APP + 1, what, 0) != 0
+            !w.is_null() && PostMessageW(w, WM_APP + message, what, 0) != 0
         };
         if sent { String::new() } else { "DynB is not running".into() }
     }

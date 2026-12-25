@@ -50,7 +50,7 @@ Pull requests with new backgrounds are welcome. Checklist:
 ## API (`crate::api`)
 
 - `Part`: `resize(&mut self, env)` (also once at start), `step(&mut self, env, dt)`,
-  `draw(&mut self, c: &mut Cv, env)`. Draw order = list order in `world()`.
+  `draw(&mut self, c: &mut Cv, env)`. Write only the ones you need. Draw order = list order in `world()`.
 - `Part::backdrop(&mut self, gl, env) -> bool` (optional, first part only): cover the
   screen with your own GLES 3 shader instead of the frame clear. Cheapest way for
   full-screen effects: the CPU sends a few uniforms, nothing else. Helpers in

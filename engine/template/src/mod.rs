@@ -22,7 +22,6 @@ impl Part for Sky {
     fn resize(&mut self, _env: &Env) {
         self.cache.invalidate();
     }
-    fn step(&mut self, _env: &mut Env, _dt: f32) {}
     fn draw(&mut self, c: &mut Cv, env: &Env) {
         let (w, h) = (env.w, env.h);
         // this closure runs only after a resize: gradients and big paths are fine here

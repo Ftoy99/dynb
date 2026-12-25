@@ -3,7 +3,7 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, Ordering::Relaxed},
         Mutex,
     },
     time::Duration,
@@ -15,7 +15,6 @@ pub const REFRESH: Duration = Duration::from_secs(5);
 /// State shared between the render loop and the tray thread.
 pub struct Shared {
     pub paused: AtomicBool,
-    pub fps: AtomicU32,
     /// (Windows quits by a window message)
     #[cfg(target_os = "linux")]
     pub quit: AtomicBool,

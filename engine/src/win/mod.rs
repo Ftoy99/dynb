@@ -11,14 +11,10 @@ use std::{
     mem::zeroed,
     os::windows::io::IntoRawHandle,
     ptr::{null, null_mut},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
-    },
+    sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     time::{Duration, Instant},
 };
 
-use femtovg::{Canvas, renderer::OpenGl};
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -33,16 +29,22 @@ use windows_sys::{
     core::BOOL,
 };
 
-use crate::{Config, api, backgrounds, blit_screen, covered, log, report, shared, tray::Shared, write_state};
+use crate::{
+    Config, covered, log, shared,
+    stage::{self, PUBLISH, Stage},
+    write_state,
+};
 
 /// `dynb_ctl` message: wParam 0 = resume, 1 = pause, 2 = toggle
 const CTL_PAUSE: u32 = WM_APP + 1;
+/// FPS changed in the settings
+const CTL_FPS: u32 = WM_APP + 3;
 /// how often to look for covered monitors and a lost desktop
 const CHECK: Duration = Duration::from_millis(500);
-const PUBLISH: Duration = Duration::from_secs(3);
 
 /// set by the window procedures, read by the render loop
 static PAUSED: AtomicBool = AtomicBool::new(false);
+static NEW_FPS: AtomicBool = AtomicBool::new(false);
 static QUIT: AtomicBool = AtomicBool::new(false);
 /// monitors or desktop changed: make the windows again
 static REBUILD: AtomicBool = AtomicBool::new(false);
@@ -146,6 +148,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 PAUSED.fetch_xor(true, Relaxed);
             }
         },
+        CTL_FPS => NEW_FPS.store(true, Relaxed),
         WM_CLOSE => QUIT.store(true, Relaxed),
         WM_DISPLAYCHANGE => REBUILD.store(true, Relaxed),
         WM_ENDSESSION if wp != 0 => log::write("stopped: Windows is shutting down or signing out"),
@@ -330,47 +333,52 @@ fn windows_on_screen() -> Vec<[i32; 4]> {
     out
 }
 
-struct Screen {
+/// The window on one monitor (or `--window`).
+struct Pane {
     hwnd: HWND,
     dc: HDC,
     /// null for `--window`
     monitor: HMONITOR,
     name: String,
-    /// window size in pixels
-    size: (u32, u32),
-    /// its scene in `App::worlds`
-    world: Option<usize>,
     /// nothing to see: covered by a window, or minimised
     hidden: bool,
     /// nothing drawn yet, or Windows asked for a repaint (matters while paused)
     dirty: bool,
-    frames: u32,
+}
+
+impl stage::Pane for Pane {
+    type Gl = gl::Wgl;
+    fn ready(&self, _: bool) -> bool {
+        !self.hidden
+    }
+    fn bind(&self, wgl: &gl::Wgl, read: Option<&Self>) -> bool {
+        match read {
+            Some(r) => wgl.make_current_read(self.dc, r.dc),
+            None => wgl.make_current(self.dc),
+        }
+    }
+    fn present(&mut self, _: &gl::Wgl) {
+        unsafe { SwapBuffers(self.dc) };
+        self.dirty = false;
+    }
 }
 
 struct App {
-    cfg: Config,
     wgl: gl::Wgl,
-    canvas: Option<Canvas<OpenGl>>,
-    glc: Option<glow::Context>,
-    screens: Vec<Screen>,
-    /// as on Linux: one scene per monitor, kept when it goes; `--same`: one per size
-    worlds: Vec<api::World>,
-    world_sizes: Vec<(u32, u32)>,
+    stage: Stage<Pane>,
     /// the windows are children of the desktop (else bottom-most popups)
     on_desktop: bool,
     /// Explorer had no icons view when the windows were made: look again
     no_icons: bool,
-    u: report::Usage,
-    gpu: Option<(String, String)>,
 }
 
 impl App {
     fn drop_screens(&mut self) {
         self.wgl.make_home_current();
-        for s in self.screens.drain(..) {
+        for s in self.stage.screens.drain(..) {
             unsafe {
-                ReleaseDC(s.hwnd, s.dc);
-                DestroyWindow(s.hwnd);
+                ReleaseDC(s.pane.hwnd, s.pane.dc);
+                DestroyWindow(s.pane.hwnd);
             }
         }
     }
@@ -384,47 +392,11 @@ impl App {
             return;
         }
         self.wgl.no_vsync();
-        if self.canvas.is_none() {
-            let load = |n: &str| self.wgl.load(n);
-            let renderer = unsafe { OpenGl::new_from_function(load) }.expect("femtovg renderer");
-            self.canvas = Some(Canvas::new(renderer).expect("canvas"));
-            let glc = unsafe { glow::Context::from_loader_function(load) };
-            let g = report::gl_strings(&glc);
-            eprintln!("GPU {} | {}", g.0, g.1);
-            log::write(&format!("GPU {}, driver {}", g.0, g.1));
-            self.gpu = Some(g);
-            self.glc = Some(glc);
-        }
+        self.stage.init(|n| self.wgl.load(n));
         let scale = unsafe { GetDpiForWindow(hwnd) } * 100 / 96;
         log::repeated(&format!("screen {name}: {}x{} pixels, scale {scale}%", size.0, size.1));
-        self.screens.push(Screen { hwnd, dc, monitor, name, size, world: None, hidden: false, dirty: true, frames: 0 });
-        self.give_world(self.screens.len() - 1);
-    }
-
-    /// Scene for screen `i` at its size.
-    fn give_world(&mut self, i: usize) {
-        let size = self.screens[i].size;
-        let same = self.cfg.same;
-        let others = || self.screens.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, s)| s);
-        if let Some(k) = others().find(|s| same && s.size == size && s.world.is_some()).map(|s| s.world) {
-            self.screens[i].world = k;
-            return;
-        }
-        let k = (0..).find(|k| others().all(|s| s.world != Some(*k))).unwrap();
-        self.screens[i].world = Some(k);
-        match self.worlds.get_mut(k) {
-            Some(w) => {
-                if self.world_sizes[k] != size {
-                    w.resize(size.0 as f32, size.1 as f32);
-                    self.world_sizes[k] = size;
-                }
-            }
-            None => {
-                api::util::set_screen(if same { 0 } else { k as u32 });
-                self.worlds.push(backgrounds::make_world(&self.cfg.preset, &self.cfg, size.0 as f32, size.1 as f32));
-                self.world_sizes.push(size);
-            }
-        }
+        self.stage.screens.push(stage::Screen::new(Pane { hwnd, dc, monitor, name, hidden: false, dirty: true }));
+        self.stage.fit(self.stage.screens.len() - 1, size);
     }
 
     /// The `--window` window.
@@ -433,7 +405,7 @@ impl App {
         let mut r = RECT { left: 0, top: 0, right: 960, bottom: 540 };
         unsafe { AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0) };
         let hwnd = create_window("dynb_window", 0, WS_OVERLAPPEDWINDOW, [CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top]);
-        unsafe { SetWindowTextW(hwnd, wide(&format!("DynB {}", self.cfg.preset)).as_ptr()) };
+        unsafe { SetWindowTextW(hwnd, wide(&format!("DynB {}", self.stage.cfg.preset)).as_ptr()) };
         self.add_screen(hwnd, null_mut(), "window".into(), (960, 540));
         unsafe { ShowWindow(hwnd, SW_SHOW) };
     }
@@ -470,106 +442,38 @@ impl App {
             Some(_) => "behind the icons (classic desktop)",
             None => "below all windows (no desktop found)",
         };
-        log::repeated(&format!("{} screen(s) {desktop}", self.screens.len()));
+        log::repeated(&format!("{} screen(s) {desktop}", self.stage.screens.len()));
         // warm up off screen (caches, shaders): the windows cover the old wallpaper once shown
-        for s in &self.screens {
-            let (Some(k), Some(canvas), Some(glc)) = (s.world, self.canvas.as_mut(), self.glc.as_ref()) else { continue };
-            if self.wgl.make_current(s.dc) {
-                canvas.set_size(s.size.0, s.size.1, 1.0);
-                self.worlds[k].draw(canvas, glc);
-                canvas.flush();
-            }
-        }
+        self.stage.warm_up(&self.wgl);
         // shown without taking focus; the popups go to the bottom (`wall_proc`)
-        for s in &self.screens {
-            unsafe { ShowWindow(s.hwnd, SW_SHOWNA) };
+        for s in &self.stage.screens {
+            unsafe { ShowWindow(s.pane.hwnd, SW_SHOWNA) };
         }
     }
 
     /// Look for covered monitors (`--window`: minimised or resized).
     fn check(&mut self) {
-        if self.cfg.window {
-            let Some(s) = self.screens.first_mut() else { return };
+        if self.stage.cfg.window {
+            let Some(s) = self.stage.screens.first_mut() else { return };
             let mut r: RECT = unsafe { zeroed() };
-            unsafe { GetClientRect(s.hwnd, &mut r) };
+            unsafe { GetClientRect(s.pane.hwnd, &mut r) };
             let size = (r.right as u32, r.bottom as u32);
-            s.hidden = unsafe { IsIconic(s.hwnd) } != 0 || size.0 == 0 || size.1 == 0;
-            if !s.hidden && size != s.size {
-                s.size = size;
-                s.dirty = true;
-                self.give_world(0);
+            s.pane.hidden = unsafe { IsIconic(s.pane.hwnd) } != 0 || size.0 == 0 || size.1 == 0;
+            if !s.pane.hidden && size != s.size {
+                s.pane.dirty = true;
+                self.stage.fit(0, size);
             }
             return;
         }
         let windows = windows_on_screen();
-        for s in self.screens.iter_mut() {
-            let r = monitor_info(s.monitor).monitorInfo.rcWork;
-            s.hidden = covered([r.left, r.top, r.right, r.bottom], &windows);
+        for s in self.stage.screens.iter_mut() {
+            let r = monitor_info(s.pane.monitor).monitorInfo.rcWork;
+            s.pane.hidden = covered([r.left, r.top, r.right, r.bottom], &windows);
         }
     }
 
     fn visible(&self) -> bool {
-        !LOCKED.load(Relaxed) && !DISPLAY_OFF.load(Relaxed) && self.screens.iter().any(|s| !s.hidden)
-    }
-
-    /// Step (`dt` 0: not) and draw every visible screen.
-    fn render(&mut self, dt: f32) {
-        let (Some(canvas), Some(glc)) = (self.canvas.as_mut(), self.glc.as_ref()) else { return };
-        let mut drew = false;
-        for (k, world) in self.worlds.iter_mut().enumerate() {
-            let mut shown = self.screens.iter_mut().filter(|s| s.world == Some(k)).peekable();
-            if shown.peek().is_none() {
-                continue; // its monitor is gone
-            }
-            if dt > 0.0 {
-                let t = Instant::now();
-                world.step(dt);
-                self.u.step += t.elapsed().as_secs_f64();
-            }
-            // drawn on the first monitor, which is shown last: the others copy its back buffer
-            let mut first: Option<&mut Screen> = None;
-            for s in shown.filter(|s| !s.hidden) {
-                let t = Instant::now();
-                if first.as_ref().is_some_and(|f| self.wgl.make_current_read(s.dc, f.dc)) {
-                    unsafe {
-                        blit_screen(glc, s.size);
-                        SwapBuffers(s.dc);
-                    }
-                    s.frames += 1;
-                    s.dirty = false;
-                    self.u.swap += t.elapsed().as_secs_f64();
-                    continue;
-                }
-                if !self.wgl.make_current(s.dc) {
-                    continue;
-                }
-                canvas.set_size(s.size.0, s.size.1, 1.0);
-                world.draw(canvas, glc);
-                let t = Instant::now();
-                canvas.flush();
-                self.u.flush += t.elapsed().as_secs_f64();
-                if first.is_none() {
-                    first = Some(s);
-                } else {
-                    // the driver cannot copy between windows: each one is drawn
-                    unsafe { SwapBuffers(s.dc) };
-                    s.frames += 1;
-                    s.dirty = false;
-                }
-            }
-            if let Some(s) = first {
-                let t = Instant::now();
-                self.wgl.make_current(s.dc);
-                unsafe { SwapBuffers(s.dc) };
-                s.frames += 1;
-                s.dirty = false;
-                self.u.swap += t.elapsed().as_secs_f64();
-                drew = true;
-            }
-        }
-        if drew {
-            self.u.ticks += 1;
-        }
+        !LOCKED.load(Relaxed) && !DISPLAY_OFF.load(Relaxed) && self.stage.screens.iter().any(|s| !s.pane.hidden)
     }
 }
 
@@ -656,8 +560,11 @@ fn frame_timer() -> HANDLE {
     }
 }
 
+/// Give freed memory back to the OS: Windows does it by itself.
+pub fn trim_memory() {}
+
 /// The wallpaper (or `--window`): runs until quit.
-pub fn run(cfg: Config, start: Instant) {
+pub fn run(cfg: Config) {
     let mut ctl = null_mut();
     if !cfg.window {
         log_to_file();
@@ -671,41 +578,18 @@ pub fn run(cfg: Config, start: Instant) {
         }
     }
     let wgl = gl::Wgl::new(None).unwrap_or_else(|e| fatal(&e));
-    let mut app = App {
-        cfg: cfg.clone(),
-        wgl,
-        canvas: None,
-        glc: None,
-        screens: vec![],
-        worlds: vec![],
-        world_sizes: vec![],
-        on_desktop: false,
-        no_icons: false,
-        u: report::Usage::default(),
-        gpu: None,
-    };
+    let mut app = App { wgl, stage: Stage::new(cfg.clone()), on_desktop: false, no_icons: false };
     if cfg.window {
         app.open_window();
     } else {
         app.build();
-        report::write_info(&cfg, app.gpu.as_ref());
+        app.stage.write_info();
     }
-    let sh = Arc::new(Shared {
-        paused: AtomicBool::new(false),
-        fps: AtomicU32::new(cfg.fps.round() as u32),
-        screen_fps: Mutex::new(vec![]),
-    });
+    let sh = app.stage.sh.clone();
     let tray = (!cfg.window).then(|| tray::spawn(sh.clone(), ctl));
     let timer = frame_timer();
 
-    let fps = sh.fps.load(Relaxed).max(1);
-    let period = Duration::from_secs_f32(1.0 / fps as f32);
-    let sim_dt = cfg.speed / fps as f32;
-    let mut paused = false;
-    let mut next = Instant::now();
-    let mut pub_t = Instant::now();
-    let mut log_t = Instant::now();
-    let mut log_frames: Vec<u32> = vec![];
+    let start = Instant::now();
     let mut checked: Option<Instant> = None;
     let mut handoff = !cfg.window;
     while !QUIT.load(Relaxed) {
@@ -716,7 +600,7 @@ pub fn run(cfg: Config, start: Instant) {
         }
         if checked.is_none_or(|t| t.elapsed() >= CHECK) {
             // Explorer gone (its children die with it), or a desktop that was not there yet
-            let lost = app.screens.iter().any(|s| unsafe { IsWindow(s.hwnd) } == 0);
+            let lost = app.stage.screens.iter().any(|s| unsafe { IsWindow(s.pane.hwnd) } == 0);
             if !cfg.window && (lost || (app.no_icons && icons().is_some())) {
                 log::error(if lost { "lost the desktop (Explorer restarted?), making the windows again" } else { "the desktop icons appeared" });
                 app.build();
@@ -724,39 +608,29 @@ pub fn run(cfg: Config, start: Instant) {
             app.check();
             checked = Some(Instant::now());
         }
-        let want = PAUSED.load(Relaxed);
-        if want != paused {
-            paused = want;
-            log::write(if paused { "paused" } else { "resumed" });
-            sh.paused.store(paused, Relaxed);
+        sh.paused.store(PAUSED.load(Relaxed), Relaxed);
+        if app.stage.pause_changed() {
+            log::write(if app.stage.paused { "paused" } else { "resumed" });
             if let Some(t) = &tray {
-                write_state(paused);
                 t.update();
             }
-            next = Instant::now();
-            pub_t = Instant::now();
-            for s in app.screens.iter_mut() {
-                s.frames = 0;
-            }
-            log_frames.clear();
+        }
+        if NEW_FPS.swap(false, Relaxed) {
+            app.stage.reload_fps();
         }
         if REPAINT.swap(false, Relaxed) {
-            app.screens.iter_mut().for_each(|s| s.dirty = true);
+            app.stage.screens.iter_mut().for_each(|s| s.pane.dirty = true);
         }
+        let paused = app.stage.paused;
         let visible = app.visible();
-        let now = Instant::now();
         if paused {
-            if visible && app.screens.iter().any(|s| s.dirty && !s.hidden) {
-                app.render(0.0);
+            if visible && app.stage.screens.iter().any(|s| s.pane.dirty && !s.pane.hidden) {
+                app.stage.render(&app.wgl, None);
             }
-        } else if visible && now >= next {
-            app.render(sim_dt);
-            next += period;
-            if next < now {
-                next = now + period; // fell behind (or was hidden): don't burst
-            }
+        } else if visible && Instant::now() >= app.stage.next {
+            app.stage.tick(&app.wgl);
         }
-        if handoff && (!app.screens.is_empty() && (start.elapsed() > PUBLISH || app.screens.iter().all(|s| s.frames > 0))) {
+        if handoff && !app.stage.screens.is_empty() && app.stage.on_screen() {
             handoff = false;
             retire_others();
             write_state(paused); // only now: if this one died early, the old one's state stays true
@@ -766,44 +640,14 @@ pub fn run(cfg: Config, start: Instant) {
             log::write("stopped: no screen to draw on, leaving it to the other DynB");
             break;
         }
-        let el = pub_t.elapsed();
-        if !paused && el >= PUBLISH {
-            let secs = el.as_secs_f32();
-            if log_frames.len() != app.screens.len() {
-                log_frames = vec![0; app.screens.len()];
-            }
-            let fps: Vec<f32> = app
-                .screens
-                .iter_mut()
-                .enumerate()
-                .map(|(i, s)| {
-                    log_frames[i] += s.frames;
-                    let f = s.frames as f32 / secs;
-                    s.frames = 0;
-                    f
-                })
-                .collect();
-            if !cfg.window {
-                let names: Vec<String> = app.screens.iter().map(|s| s.name.clone()).collect();
-                report::write_usage(&mut app.worlds, &mut app.u, &fps, &names);
-            }
-            if let Ok(mut v) = sh.screen_fps.lock() {
-                *v = fps;
-            }
-            pub_t = Instant::now();
-        }
-        if log_t.elapsed() >= Duration::from_secs(60) {
-            let secs = log_t.elapsed().as_secs_f32();
-            let v: Vec<String> = log_frames.iter().map(|&n| format!("{:.1}", n as f32 / secs)).collect();
-            eprintln!("FPS {}", v.join(" "));
-            log_frames.iter_mut().for_each(|n| *n = 0);
-            log_t = Instant::now();
+        if !paused {
+            app.stage.publish(|p| p.name.clone());
         }
         // paused or nothing to see: no frame timer. Paused sleeps until a message, unless
         // a covered screen still waits for its picture.
         let timeout = if !paused && app.visible() {
-            Some(next.saturating_duration_since(Instant::now()))
-        } else if !paused || handoff || app.screens.iter().any(|s| s.dirty) {
+            Some(app.stage.next.saturating_duration_since(Instant::now()))
+        } else if !paused || handoff || app.stage.screens.iter().any(|s| s.pane.dirty) {
             Some(CHECK)
         } else {
             None

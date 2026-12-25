@@ -81,6 +81,17 @@ stop() {
 restart_if_running() { [ -z "$DYNB_TEST" ] && [ "$(state)" != off ] && start; return 0; }
 # dynb toggles pause on SIGUSR1 (keeps the tray alive)
 toggle_pause() { pkill -USR1 -x dynb; }
+# SIGUSR2: dynb takes over the new FPS and the scene goes on. Only to one that catches it
+# (bit 11 of SigCgt): it would end an older one, which is restarted instead, or a benchmark.
+fps_changed() {
+  local p mask told=
+  [ -z "$DYNB_TEST" ] || return 0
+  for p in $(pids); do
+    mask=$(sed -n 's/^SigCgt:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null)
+    (( 0x${mask:-0} & 0x800 )) && kill -USR2 "$p" 2>/dev/null && told=1
+  done
+  [ -n "$told" ] || restart_if_running
+}
 
 # ---- build ----
 # the release programs put here for the commit now checked out, nothing changed since
@@ -652,7 +663,7 @@ case "$1" in
   monitors)
     case "$2" in different | same) ;; *) die "usage: ctl.sh monitors different|same" ;; esac
     setkey MONITORS "$2"; restart_if_running ;;
-  fps) f=${2:-30}; [ "$f" -ge 30 ] 2>/dev/null || f=30; setkey FPS "$f"; restart_if_running ;;
+  fps) f=${2:-30}; [ "$f" -ge 30 ] 2>/dev/null || f=30; setkey FPS "$f"; fps_changed ;;
   use) use_bg "$2" ;;
   list) list_bg ;;
   install) install_bg "$2" ;;

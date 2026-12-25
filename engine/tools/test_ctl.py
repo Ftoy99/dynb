@@ -244,6 +244,30 @@ echo "$e: the real reason"; echo "warning: the last line"; exit 1""")
                 os.killpg(p.pid, 9)
                 p.wait()
 
+    def test_a_new_frame_rate_reaches_the_running_wallpaper(self):
+        """by signal when it catches it, else (an older DynB, which the signal would end) by a restart"""
+        del self.env["DYNB_TEST"]
+        (self.repo / "engine/hyprland/run.sh").touch()
+        got, ready, restarted = self.tmp / "got", self.tmp / "ready", self.tmp / "setsid.args"
+        for catches in (True, False):
+            with self.subTest(catches=catches):
+                handler = f"signal.signal(signal.SIGUSR2, lambda *_: open({str(got)!r}, 'w').close()); " if catches else ""
+                p = subprocess.Popen([sys.executable, "-c", f"import signal, time; {handler}open({str(ready)!r}, 'w').close()\nwhile 1: time.sleep(0.1)"])
+                try:
+                    while not ready.exists():
+                        time.sleep(0.05)
+                    self.stub("pgrep", f"echo {p.pid}")
+                    self.ctl("fps", "60")
+                    time.sleep(0.5)
+                    self.assertIsNone(p.poll(), "it was ended")
+                    self.assertEqual((got.exists(), restarted.exists()), (catches, not catches))
+                finally:
+                    p.kill()
+                    p.wait()
+                    ready.unlink(missing_ok=True)
+                    got.unlink(missing_ok=True)
+        self.assertIn("FPS=60", (self.tmp / "home/.config/dynb/settings").read_text())
+
     def test_verify_refuses_bad_tags(self):
         self.git_init()
         key, other = self.key("key"), self.key("other")

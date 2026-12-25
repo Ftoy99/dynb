@@ -7,7 +7,7 @@ use std::ffi::{c_int, c_long, c_ulong, c_void, CStr, CString};
 use khronos_egl as egl;
 use x11_dl::{xfixes, xlib, xrandr};
 
-use super::{App, Screen, Surf};
+use super::{App, Pane, Surf};
 use crate::log;
 
 /// A wallpaper window and the monitor it is on.
@@ -127,7 +127,7 @@ impl X {
     /// Is `w` one of DynB's own windows? Nothing else is ever changed: other programs'
     /// windows are only listened to (an event selection is private to this connection).
     fn ours(app: &App, w: xlib::Window) -> bool {
-        app.screens.iter().any(|s| matches!(&s.layer, Surf::X11(win) if win.id == w))
+        app.stage.screens.iter().any(|s| matches!(&s.pane.layer, Surf::X11(win) if win.id == w))
     }
 
     /// Never take input: with an empty input shape clicks reach what is underneath.
@@ -186,12 +186,12 @@ impl X {
 
     /// Make one screen per monitor: new ones appear, gone ones go, moved ones follow.
     pub fn sync_monitors(&self, app: &mut App) {
-        if app.cfg.window {
+        if app.stage.cfg.window {
             return;
         }
         let monitors = self.monitors();
-        for i in (0..app.screens.len()).rev() {
-            let Surf::X11(w) = &app.screens[i].layer else { continue };
+        for i in (0..app.stage.screens.len()).rev() {
+            let Surf::X11(w) = &app.stage.screens[i].pane.layer else { continue };
             let id = w.id;
             if !monitors.iter().any(|m| m.0 == w.name) {
                 app.drop_screen(i);
@@ -199,13 +199,13 @@ impl X {
             }
         }
         for (name, x, y, w, h) in monitors {
-            let found = app.screens.iter().position(|s| matches!(&s.layer, Surf::X11(win) if win.name == name));
+            let found = app.stage.screens.iter().position(|s| matches!(&s.pane.layer, Surf::X11(win) if win.name == name));
             let i = found.unwrap_or_else(|| {
                 let id = self.create_window(app.gl.visual(), "DynB", true, (x, y, w, h));
-                app.screens.push(Screen::new(None, Surf::X11(Win { id, name, x, y })));
-                app.screens.len() - 1
+                app.stage.screens.push(Pane::screen(None, Surf::X11(Win { id, name, x, y })));
+                app.stage.screens.len() - 1
             });
-            let s = &mut app.screens[i];
+            let s = &mut app.stage.screens[i].pane;
             let Surf::X11(win) = &mut s.layer else { continue };
             if (win.x, win.y, s.w, s.h) != (x, y, w, h) && found.is_some() {
                 unsafe { (self.xl.XMoveResizeWindow)(self.dpy, win.id, x, y, w, h) };
@@ -218,17 +218,18 @@ impl X {
 
     /// `--window`: one normal window.
     pub fn add_window(&self, app: &mut App) {
-        let title = format!("DynB {}", app.cfg.preset);
+        let title = format!("DynB {}", app.stage.cfg.preset);
         let id = self.create_window(app.gl.visual(), &title, false, (0, 0, 960, 540));
-        app.screens.push(Screen::new(None, Surf::X11(Win { id, name: "window".into(), x: 0, y: 0 })));
-        (app.screens[0].w, app.screens[0].h, app.screens[0].configured) = (960, 540, true);
+        app.stage.screens.push(Pane::screen(None, Surf::X11(Win { id, name: "window".into(), x: 0, y: 0 })));
+        let p = &mut app.stage.screens[0].pane;
+        (p.w, p.h, p.configured) = (960, 540, true);
         app.ensure_gl(0);
     }
 
     /// X has no frame callbacks: stop drawing a monitor that has a fullscreen or maximized
     /// window on the current workspace. (Under XWayland only X11 programs are listed.)
     fn check_covered(&self, app: &mut App) {
-        if app.cfg.window {
+        if app.stage.cfg.window {
             return;
         }
         let current = self.property(self.root, "_NET_CURRENT_DESKTOP").first().copied();
@@ -258,10 +259,10 @@ impl X {
                 }
             }
         }
-        for s in &mut app.screens {
-            let Surf::X11(m) = &s.layer else { continue };
-            let inside = |&(x, y): &(i32, i32)| x >= m.x && y >= m.y && x < m.x + s.w as i32 && y < m.y + s.h as i32;
-            s.frame_ok = !covering.iter().any(inside);
+        for s in &mut app.stage.screens {
+            let Surf::X11(m) = &s.pane.layer else { continue };
+            let inside = |&(x, y): &(i32, i32)| x >= m.x && y >= m.y && x < m.x + s.pane.w as i32 && y < m.y + s.pane.h as i32;
+            s.pane.frame_ok = !covering.iter().any(inside);
         }
     }
 
@@ -285,8 +286,8 @@ impl X {
                     // a window moved off it (no compositor): draw one frame, paused or covered too
                     xlib::Expose if e.expose.count == 0 => {
                         let w = e.expose.window;
-                        if let Some(s) = app.screens.iter_mut().find(|s| matches!(&s.layer, Surf::X11(win) if win.id == w)) {
-                            s.exposed = true;
+                        if let Some(s) = app.stage.screens.iter_mut().find(|s| matches!(&s.pane.layer, Surf::X11(win) if win.id == w)) {
+                            s.pane.exposed = true;
                         }
                     }
                     xlib::PropertyNotify => {
@@ -294,20 +295,20 @@ impl X {
                         windows |= ["_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_WM_STATE", "_NET_WM_DESKTOP"].iter().any(|n| self.atom(n) == a);
                     }
                     // xfwm4 puts a frame around even desktop windows: it must not catch clicks either
-                    xlib::ReparentNotify if !app.cfg.window && e.reparent.parent != self.root && Self::ours(app, e.reparent.window) => {
+                    xlib::ReparentNotify if !app.stage.cfg.window && e.reparent.parent != self.root && Self::ours(app, e.reparent.window) => {
                         self.click_through(e.reparent.parent)
                     }
                     // its own size, not the root's
-                    xlib::ConfigureNotify if app.cfg.window && Self::ours(app, e.configure.window) => {
+                    xlib::ConfigureNotify if app.stage.cfg.window && Self::ours(app, e.configure.window) => {
                         let c = e.configure;
-                        if let Some(s) = app.screens.first_mut() {
-                            (s.w, s.h) = (c.width.max(1) as u32, c.height.max(1) as u32);
+                        if let Some(s) = app.stage.screens.first_mut() {
+                            (s.pane.w, s.pane.h) = (c.width.max(1) as u32, c.height.max(1) as u32);
                             app.ensure_gl(0);
                         }
                     }
                     xlib::ConfigureNotify if e.configure.window == self.root => monitors = true,
                     xlib::ConfigureNotify | xlib::UnmapNotify => windows = true,
-                    xlib::ClientMessage if app.cfg.window => app.exit = true,
+                    xlib::ClientMessage if app.stage.cfg.window => app.exit = true,
                     _ => {}
                 }
             }
