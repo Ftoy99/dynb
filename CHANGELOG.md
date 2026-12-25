@@ -4,6 +4,12 @@ All notable changes to dynb are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-25
+
+### Fixed
+- Adding or removing a background, on a source install, deleted your own files that git ignores (such as pictures you keep in a background's folder) in every folder that is not checked out. They stay now.
+- After an update the DynB window stayed the old one and still showed the old version. It now opens again as the new one.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added
@@ -128,7 +134,8 @@ First release.
 - Release-only updates: the app updates from the latest official GitHub release, never from `main`. `ctl.sh migrate` moves an older checkout to the new layout.
 - Release workflow building a `linux-x86_64` tarball for every `vX.Y.Z` tag.
 
-[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Ftoy99/dynb/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/Ftoy99/dynb/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Ftoy99/dynb/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Ftoy99/dynb/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Ftoy99/dynb/compare/v1.2.0...v1.2.1
